@@ -6,9 +6,12 @@ Diseñado específicamente para Windows XP SP3, 7, 8, 10 y 11 usando únicamente
 """
 
 import os
+import re
 import sys
 import datetime
 import textwrap
+import threading
+import time
 
 # Importación segura de ctypes y winreg para Windows XP+
 try:
@@ -30,15 +33,13 @@ CMD_CORTE_PAPEL = b"\x1d\x56\x00"                  # Corte total de papel (GS V 
 CMD_CORTE_PARCIAL = b"\x1d\x56\x01"                # Corte parcial de papel (GS V 1)
 CMD_AVANCE_LINEAS = b"\n\n\n\n\n"                  # Espacio para que el ticket salga del cortador
 
-# Secuencia universal para apertura de cajón monedero por puerto RJ11 (DK):
-# Pulso de 50ms al Pin 2 y al Pin 5, más secuencia DLE DC4 para impresoras Epson/chinas
-CMD_ABRIR_CAJON = (
-    b"\x1b\x70\x00\x19\xfa"                        # ESC p 0 25 250 (Pin 2)
-    b"\x1b\x70\x01\x19\xfa"                        # ESC p 1 25 250 (Pin 5)
-    b"\x10\x14\x01\x00\x05"                        # DLE DC4 1 0 5
-)
+# Secuencia estándar para apertura de cajón monedero por puerto RJ11 (DK):
+# Un solo pulso de 50ms al Pin 2 (evita sobrecarga de 24V y errores en impresoras térmicas).
+CMD_ABRIR_CAJON_PIN2 = b"\x1b\x70\x00\x19\xfa"     # ESC p 0 25 250 (Pin 2)
+CMD_ABRIR_CAJON_PIN5 = b"\x1b\x70\x01\x19\xfa"     # ESC p 1 25 250 (Pin 5)
+CMD_ABRIR_CAJON = CMD_ABRIR_CAJON_PIN2
 
-# Estructura DOC_INFO_1W de Windows Spooler
+# Estructura DOC_INFO_1W y PRINTER_INFO_1W de Windows Spooler
 if ctypes and wintypes:
     class DOC_INFO_1W(ctypes.Structure):
         _fields_ = [
@@ -46,8 +47,27 @@ if ctypes and wintypes:
             ("pOutputFile", wintypes.LPWSTR),
             ("pDatatype", wintypes.LPWSTR),
         ]
+
+    class PRINTER_INFO_1W(ctypes.Structure):
+        _fields_ = [
+            ("Flags", wintypes.DWORD),
+            ("pDescription", wintypes.LPWSTR),
+            ("pName", wintypes.LPWSTR),
+            ("pComment", wintypes.LPWSTR),
+        ]
+
+    class COMMTIMEOUTS(ctypes.Structure):
+        _fields_ = [
+            ("ReadIntervalTimeout", wintypes.DWORD),
+            ("ReadTotalTimeoutMultiplier", wintypes.DWORD),
+            ("ReadTotalTimeoutConstant", wintypes.DWORD),
+            ("WriteTotalTimeoutMultiplier", wintypes.DWORD),
+            ("WriteTotalTimeoutConstant", wintypes.DWORD),
+        ]
 else:
     DOC_INFO_1W = None
+    PRINTER_INFO_1W = None
+    COMMTIMEOUTS = None
 
 
 # ==========================================================
@@ -428,6 +448,18 @@ def guardar_corte_en_archivo(resumen_caja, movimientos, config):
 # GESTIÓN Y DETECCIÓN DE IMPRESORAS EN WINDOWS XP+
 # ==========================================================
 
+def _es_puerto_directo(nombre):
+    """Indica si el destino es un puerto físico clásico (LPTx, COMx, PRN)."""
+    if not nombre:
+        return False
+    return bool(re.match(r"^(LPT\d+|COM\d+|PRN):?$", nombre.strip().upper()))
+
+
+def _normalizar_puerto_directo(nombre):
+    """Normaliza 'LPT1:' o 'com1' -> 'LPT1', 'COM1'."""
+    return nombre.strip().upper().rstrip(":")
+
+
 def obtener_impresora_predeterminada():
     """
     Obtiene el nombre de la impresora predeterminada de Windows.
@@ -436,9 +468,12 @@ def obtener_impresora_predeterminada():
     if os.name != 'nt' or not ctypes:
         return None
 
-    # Método 1: winspool.drv GetDefaultPrinterW
+    # Método 1: winspool.drv GetDefaultPrinterW (con firmas Win32 explícitas)
     try:
-        winspool = ctypes.WinDLL("winspool.drv")
+        winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+        winspool.GetDefaultPrinterW.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        winspool.GetDefaultPrinterW.restype = wintypes.BOOL
+
         tam = wintypes.DWORD(0)
         winspool.GetDefaultPrinterW(None, ctypes.byref(tam))
         if tam.value > 0:
@@ -467,12 +502,43 @@ def obtener_impresora_predeterminada():
 def listar_impresoras_instaladas():
     """
     Retorna la lista de impresoras instaladas en el sistema operativo.
-    En Windows lee del registro de Windows (compatible con XP, 7, 10, 11).
+    En Windows consulta EnumPrintersW (winspool.drv) y el Registro como respaldo
+    (compatible con XP, 7, 10 y 11, incluyendo impresoras USB y de red).
     """
     impresoras = []
     if os.name != 'nt':
         return ["Impresora de Prueba (Simulador Linux)"]
 
+    # Método 1: API nativa EnumPrintersW (detecta impresoras locales, USB y de red)
+    if ctypes and PRINTER_INFO_1W:
+        try:
+            PRINTER_ENUM_LOCAL = 0x00000002
+            PRINTER_ENUM_CONNECTIONS = 0x00000004
+            flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+
+            winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+            winspool.EnumPrintersW.argtypes = [
+                wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD,
+                ctypes.c_void_p, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)
+            ]
+            winspool.EnumPrintersW.restype = wintypes.BOOL
+
+            needed = wintypes.DWORD(0)
+            returned = wintypes.DWORD(0)
+            winspool.EnumPrintersW(flags, None, 1, None, 0, ctypes.byref(needed), ctypes.byref(returned))
+            if needed.value > 0:
+                buf = ctypes.create_string_buffer(needed.value)
+                if winspool.EnumPrintersW(flags, None, 1, buf, needed.value, ctypes.byref(needed), ctypes.byref(returned)):
+                    infos = ctypes.cast(buf, ctypes.POINTER(PRINTER_INFO_1W))
+                    for i in range(returned.value):
+                        nom = infos[i].pName
+                        if nom and nom.strip() and nom.strip() not in impresoras:
+                            impresoras.append(nom.strip())
+        except Exception:
+            pass
+
+    # Método 2: Registro de usuario (HKCU) y de sistema (HKLM) como respaldo
     if winreg:
         try:
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows NT\CurrentVersion\Devices")
@@ -480,12 +546,27 @@ def listar_impresoras_instaladas():
             while True:
                 try:
                     nombre, _, _ = winreg.EnumValue(key, idx)
-                    if nombre and nombre not in impresoras:
-                        impresoras.append(nombre)
+                    if nombre and nombre.strip() and nombre.strip() not in impresoras:
+                        impresoras.append(nombre.strip())
                     idx += 1
                 except OSError:
                     break
             winreg.CloseKey(key)
+        except Exception:
+            pass
+
+        try:
+            key_lm = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Print\Printers")
+            idx = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(key_lm, idx)
+                    if sub and sub.strip() and sub.strip() not in impresoras:
+                        impresoras.append(sub.strip())
+                    idx += 1
+                except OSError:
+                    break
+            winreg.CloseKey(key_lm)
         except Exception:
             pass
 
@@ -516,6 +597,96 @@ def resolver_nombre_impresora(nombre_configurado):
 # COMUNICACIÓN DIRECTA CON HARDWARE (SPOOLER, PUERTOS Y ESC/POS)
 # ==========================================================
 
+def _describir_error_puerto_win32(puerto, cod_err):
+    """Traduce códigos Win32 comunes de puertos LPT/COM a mensajes claros."""
+    if cod_err == 2:
+        return (
+            "El puerto {} no existe o no tiene ninguna impresora conectada (Error 2). "
+            "Si su impresora es USB, seleccione el nombre de la impresora en [F5] Ajustes."
+        ).format(puerto)
+    if cod_err == 5:
+        return "Acceso denegado en el puerto {}: otro programa o controlador lo está usando (Error 5).".format(puerto)
+    if cod_err in (21, 1167):
+        return "La impresora en el puerto {} no está lista o está desconectada (Error {}).".format(puerto, cod_err)
+    if cod_err == 87:
+        return (
+            "El puerto {} rechazó la operación (Error 87). "
+            "Si su impresora es USB, seleccione el nombre de la impresora en [F5] Ajustes."
+        ).format(puerto)
+    if cod_err == 1460:
+        return "Tiempo de espera agotado al comunicarse con el puerto {} (Error 1460).".format(puerto)
+    return "Error al escribir en puerto {} (código Win32 {}).".format(puerto, cod_err)
+
+
+def _enviar_a_puerto_directo_windows(puerto_nombre, datos_bytes):
+    """
+    Escribe datos RAW en un puerto LPT/COM/PRN usando CreateFileW (OPEN_EXISTING)
+    en lugar de open(..., 'wb') que falla en Windows con [Errno 22] Invalid argument.
+    """
+    puerto = _normalizar_puerto_directo(puerto_nombre)
+    ruta_dispositivo = r"\\.\{}".format(puerto)
+
+    kernel32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+
+    kernel32.WriteFile.argtypes = [
+        wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p
+    ]
+    kernel32.WriteFile.restype = wintypes.BOOL
+
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    GENERIC_WRITE = 0x40000000
+    FILE_SHARE_READ = 0x00000001
+    FILE_SHARE_WRITE = 0x00000002
+    OPEN_EXISTING = 3
+    FILE_ATTRIBUTE_NORMAL = 0x00000080
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+    hFile = kernel32.CreateFileW(
+        ruta_dispositivo,
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        None,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        None
+    )
+    if hFile is None or hFile == INVALID_HANDLE_VALUE:
+        cod_err = ctypes.get_last_error()
+        return False, _describir_error_puerto_win32(puerto, cod_err)
+
+    try:
+        # Configurar timeouts si es puerto serie (COMx) para evitar bloqueos indefinidos
+        if puerto.startswith("COM") and COMMTIMEOUTS:
+            try:
+                kernel32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(COMMTIMEOUTS)]
+                kernel32.SetCommTimeouts.restype = wintypes.BOOL
+                timeouts = COMMTIMEOUTS(0, 0, 0, 10, 4000)
+                kernel32.SetCommTimeouts(hFile, ctypes.byref(timeouts))
+            except Exception:
+                pass
+
+        escrito = wintypes.DWORD(0)
+        buffer = ctypes.create_string_buffer(datos_bytes, len(datos_bytes))
+        tamano = wintypes.DWORD(len(datos_bytes))
+        ok = kernel32.WriteFile(hFile, buffer, tamano, ctypes.byref(escrito), None)
+        if not ok:
+            cod_err = ctypes.get_last_error()
+            return False, _describir_error_puerto_win32(puerto, cod_err)
+        if escrito.value < len(datos_bytes):
+            return False, "Solo se enviaron {} de {} bytes al puerto {}.".format(escrito.value, len(datos_bytes), puerto)
+        return True, "Enviado exitosamente al puerto {}".format(puerto)
+    finally:
+        kernel32.CloseHandle(hFile)
+
+
 def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS"):
     """
     Envía bytes binarios en crudo (RAW ESC/POS) a la impresora.
@@ -532,25 +703,19 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
         return False, "No se ha configurado ninguna impresora."
 
     nombre_destino = nombre_impresora.strip()
-    nombre_upper = nombre_destino.upper()
 
-    # Caso 1: Puertos directos de Windows (LPT1, COM1, PRN...)
-    if nombre_upper.startswith(("LPT", "COM", "PRN")):
-        rutas_probar = [
-            r"\\.\{}".format(nombre_upper),
-            nombre_upper
-        ]
-        ultimo_error = ""
-        for r in rutas_probar:
-            try:
-                with open(r, "wb", buffering=0) as f:
-                    f.write(datos_bytes)
-                return True, "Enviado exitosamente al puerto {}".format(nombre_upper)
-            except Exception as e:
-                ultimo_error = str(e)
-        return False, "Error al escribir en puerto {}: {}".format(nombre_upper, ultimo_error)
+    # Caso 1: En entornos no-Windows (desarrollo/pruebas)
+    if os.name != 'nt' or not ctypes:
+        return True, "Impresión simulada exitosamente (Entorno no-Windows)"
 
-    # Caso 2: Impresora de red compartida UNC (\\127.0.0.1\Impresora o \\Equipo\POS)
+    # Caso 2: Puertos directos de Windows (LPT1, COM1, PRN) vía Win32 CreateFileW
+    if _es_puerto_directo(nombre_destino):
+        try:
+            return _enviar_a_puerto_directo_windows(nombre_destino, datos_bytes)
+        except Exception as e:
+            return False, "Error al escribir en puerto {}: {}".format(_normalizar_puerto_directo(nombre_destino), str(e))
+
+    # Caso 3: Impresora de red compartida UNC (\\127.0.0.1\Impresora o \\Equipo\POS)
     if nombre_destino.startswith(r"\\"):
         try:
             with open(nombre_destino, "wb", buffering=0) as f:
@@ -559,14 +724,9 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
         except Exception as e:
             return False, "Error al enviar a impresora compartida {}: {}".format(nombre_destino, str(e))
 
-    # Caso 3: En entornos no-Windows (desarrollo/pruebas)
-    if os.name != 'nt' or not ctypes:
-        print("[POS-DEBUG] Modo no-Windows. Enviando {} bytes a '{}'".format(len(datos_bytes), nombre_destino))
-        return True, "Impresión simulada exitosamente (Entorno no-Windows)"
-
     # Caso 4: Spooler de Windows mediante winspool.drv (Windows XP SP3 a Windows 11)
     try:
-        winspool = ctypes.WinDLL("winspool.drv")
+        winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
 
         # Configurar firmas de funciones Win32
         winspool.OpenPrinterW.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.HANDLE), ctypes.c_void_p]
@@ -592,7 +752,7 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
 
         hPrinter = wintypes.HANDLE()
         if not winspool.OpenPrinterW(nombre_destino, ctypes.byref(hPrinter), None):
-            cod_err = ctypes.GetLastError() if hasattr(ctypes, 'GetLastError') else 0
+            cod_err = ctypes.get_last_error()
             return False, "No se pudo abrir la impresora '{}'. Verifique que esté instalada y encendida. (Error {})".format(nombre_destino, cod_err)
 
         try:
@@ -603,12 +763,12 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
 
             job_id = winspool.StartDocPrinterW(hPrinter, 1, ctypes.byref(doc_info))
             if job_id == 0:
-                cod_err = ctypes.GetLastError() if hasattr(ctypes, 'GetLastError') else 0
+                cod_err = ctypes.get_last_error()
                 return False, "No se pudo iniciar el trabajo de impresión en '{}'. (Error {})".format(nombre_destino, cod_err)
 
             try:
                 if not winspool.StartPagePrinter(hPrinter):
-                    cod_err = ctypes.GetLastError() if hasattr(ctypes, 'GetLastError') else 0
+                    cod_err = ctypes.get_last_error()
                     return False, "Error al iniciar página de impresión. (Error {})".format(cod_err)
 
                 try:
@@ -617,18 +777,73 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
                     tamano = wintypes.DWORD(len(datos_bytes))
                     exito = winspool.WritePrinter(hPrinter, buffer, tamano, ctypes.byref(bytes_escritos))
                     if not exito:
-                        cod_err = ctypes.GetLastError() if hasattr(ctypes, 'GetLastError') else 0
+                        cod_err = ctypes.get_last_error()
                         return False, "Error al enviar los datos a la impresora. (Error {})".format(cod_err)
                 finally:
                     winspool.EndPagePrinter(hPrinter)
             finally:
                 winspool.EndDocPrinter(hPrinter)
         finally:
-            winspool.ClosePrinter(hPrinter)
+            if hPrinter.value:
+                winspool.ClosePrinter(hPrinter)
 
         return True, "Impresión enviada correctamente."
     except Exception as e:
         return False, "Ocurrió una excepción al imprimir: {}".format(str(e))
+
+
+def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=10.0):
+    """
+    Ejecuta una operación de hardware (impresión/cajón) en un hilo secundario
+    para no congelar la interfaz Tkinter, con tiempo máximo de espera.
+    """
+    estado = {"listo": False, "ok": False, "msg": ""}
+
+    def _tarea():
+        try:
+            ok, msg = funcion()
+            estado["ok"] = bool(ok)
+            estado["msg"] = msg
+        except Exception as e:
+            estado["ok"] = False
+            estado["msg"] = "Error inesperado de hardware: {}".format(str(e))
+        finally:
+            estado["listo"] = True
+
+    hilo = threading.Thread(target=_tarea)
+    hilo.daemon = True
+    hilo.start()
+
+    if widget is None:
+        hilo.join(timeout_seg)
+        if not estado["listo"]:
+            return False, "Tiempo de espera agotado al comunicarse con la impresora."
+        return estado["ok"], estado["msg"]
+
+    inicio = time.monotonic() if hasattr(time, "monotonic") else time.time()
+
+    def _revisar():
+        try:
+            if not widget.winfo_exists():
+                return
+        except Exception:
+            return
+
+        if estado["listo"]:
+            if callback:
+                callback(estado["ok"], estado["msg"])
+            return
+
+        ahora = time.monotonic() if hasattr(time, "monotonic") else time.time()
+        if (ahora - inicio) >= timeout_seg:
+            if callback:
+                callback(False, "Tiempo de espera agotado: la impresora no respondió en {:.0f} segundos.".format(timeout_seg))
+            return
+
+        widget.after(60, _revisar)
+
+    widget.after(60, _revisar)
+    return None
 
 def abrir_cajon(nombre_impresora=None):
     """
@@ -646,32 +861,42 @@ def abrir_cajon(nombre_impresora=None):
 def generar_bytes_ticket(datos_venta, config, abrir_cajon=False, cortar=True):
     """
     Construye el flujo binario completo en ESC/POS con inicialización,
-    apertura de cajón si aplica, texto formateado y corte de papel.
+    texto formateado, corte de papel y apertura de cajón al final (evita caídas de voltaje).
     """
     partes = []
 
     # 1. Inicializar la impresora
     partes.append(CMD_INIT)
 
-    # 2. Abrir cajón de dinero al iniciar el ticket (para dar cambio rápido)
-    if abrir_cajon:
-        partes.append(CMD_ABRIR_CAJON)
-
-    # 3. Seleccionar tabla de caracteres en español (CP850)
+    # 2. Seleccionar tabla de caracteres en español (CP850)
     partes.append(CMD_SELECCIONAR_CP850)
 
-    # 4. Texto del ticket
+    # 3. Texto del ticket
     texto_ticket = generar_texto_ticket(datos_venta, config)
     partes.append(codificar_para_impresora(texto_ticket))
 
-    # 5. Avance de papel para que el texto rebase la cuchilla
+    # 4. Avance de papel para que el texto rebase la cuchilla
     partes.append(CMD_AVANCE_LINEAS)
 
-    # 6. Comando de corte de papel
+    # 5. Comando de corte de papel
     if cortar:
         partes.append(CMD_CORTE_PAPEL)
 
+    # 6. Abrir cajón de dinero al terminar de imprimir (evita caída de 24V simultánea con el cabezal)
+    if abrir_cajon:
+        partes.append(CMD_ABRIR_CAJON)
+
     return b"".join(partes)
+
+def _bool_cfg(cfg, clave, defecto=True):
+    """Lee de forma segura una bandera booleana desde configuración."""
+    if not cfg or clave not in cfg or cfg.get(clave) is None:
+        return defecto
+    try:
+        return bool(int(cfg.get(clave)))
+    except (ValueError, TypeError):
+        return defecto
+
 
 def imprimir_ticket(datos_venta, config=None, abrir_cajon_tambien=False):
     """
@@ -686,7 +911,7 @@ def imprimir_ticket(datos_venta, config=None, abrir_cajon_tambien=False):
     if not impresora:
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
 
-    cortar = bool(int(config.get('cortar_papel', 1)))
+    cortar = _bool_cfg(config, 'cortar_papel', True)
     datos_bytes = generar_bytes_ticket(datos_venta, config, abrir_cajon=abrir_cajon_tambien, cortar=cortar)
     folio = datos_venta.get('folio', 'T-00000')
 
@@ -704,7 +929,7 @@ def imprimir_corte(resumen_caja, movimientos, config=None):
     if not impresora:
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
 
-    cortar = bool(int(config.get('cortar_papel', 1)))
+    cortar = _bool_cfg(config, 'cortar_papel', True)
 
     partes = []
     partes.append(CMD_INIT)
@@ -721,14 +946,23 @@ def imprimir_corte(resumen_caja, movimientos, config=None):
     turno_id = resumen_caja.get('id_turno', 1)
     return enviar_raw_a_impresora(impresora, datos_bytes, doc_name="Corte Turno #{}".format(turno_id))
 
-def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM):
+def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM, cortar=None):
     """
     Imprime un ticket de prueba pequeño para verificar el funcionamiento de la impresora.
     Soporta anchos de 58mm (32 cols), 70mm (36 cols) y 80mm (40 cols).
+    Respeta la preferencia de corte de papel para evitar errores en impresoras sin cuchilla.
     """
     impresora = resolver_nombre_impresora(nombre_impresora)
     if not impresora:
         return False, "No se ha seleccionado una impresora para probar."
+
+    if cortar is None:
+        try:
+            import database
+            cfg = database.obtener_configuracion()
+            cortar = _bool_cfg(cfg, 'cortar_papel', True)
+        except Exception:
+            cortar = True
 
     ancho = resolver_ancho_ticket(ancho)
     lineas = []
@@ -760,8 +994,9 @@ def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM):
         CMD_SELECCIONAR_CP850,
         codificar_para_impresora("\n".join(lineas)),
         CMD_AVANCE_LINEAS,
-        CMD_CORTE_PAPEL
     ]
+    if cortar:
+        partes.append(CMD_CORTE_PAPEL)
     return enviar_raw_a_impresora(impresora, b"".join(partes), doc_name="Prueba Impresora")
 
 def probar_cajon(nombre_impresora=None):

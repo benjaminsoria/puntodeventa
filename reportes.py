@@ -21,6 +21,7 @@ class FrameReportes(tk.Frame):
     def __init__(self, parent, app_principal):
         super(FrameReportes, self).__init__(parent, bg="#F7FAFC")
         self.app = app_principal
+        self._reimprimiendo = False
 
         self.crear_interfaz()
         self.cargar_ventas()
@@ -111,10 +112,10 @@ class FrameReportes(tk.Frame):
         frame_acciones = tk.Frame(self, bg="#EDF2F7", padx=10, pady=8, relief=tk.RIDGE, bd=1)
         frame_acciones.pack(fill=tk.X, padx=10, pady=(5, 10))
 
-        btn_reimprimir = tk.Button(frame_acciones, text="Reimprimir Ticket",
-                                   font=("Arial", 10, "bold"), bg="#3182CE", fg="white", padx=12, pady=4,
-                                   command=self.reimprimir_ticket_seleccionado)
-        btn_reimprimir.pack(side=tk.LEFT, padx=5)
+        self.btn_reimprimir = tk.Button(frame_acciones, text="Reimprimir Ticket",
+                                        font=("Arial", 10, "bold"), bg="#3182CE", fg="white", padx=12, pady=4,
+                                        command=self.reimprimir_ticket_seleccionado)
+        self.btn_reimprimir.pack(side=tk.LEFT, padx=5)
 
         btn_cancelar_venta = tk.Button(frame_acciones, text="Cancelar Venta Seleccionada",
                                        font=("Arial", 10, "bold"), bg="#FED7D7", fg="#9B2C2C", padx=10, pady=4,
@@ -175,7 +176,8 @@ class FrameReportes(tk.Frame):
 
         detalles = database.obtener_detalle_venta(id_venta)
         for d in detalles:
-            str_cant = "{:.0f}".format(d['cantidad']) if float(d['cantidad']).is_integer() else "{:.3f}".format(d['cantidad'])
+            cant = float(d['cantidad'] or 0.0)
+            str_cant = "{:.0f}".format(cant) if cant.is_integer() else "{:.3f}".format(cant)
             self.tree_detalle.insert("", "end", values=(
                 str_cant,
                 d['nombre_producto'],
@@ -213,6 +215,8 @@ class FrameReportes(tk.Frame):
                 messagebox.showerror("Error", msg, parent=self)
 
     def reimprimir_ticket_seleccionado(self):
+        if self._reimprimiendo:
+            return
         sel = self.tree_ventas.selection()
         if not sel:
             messagebox.showinfo("Seleccionar", "Por favor seleccione una venta de la lista para reimprimir su ticket.", parent=self)
@@ -224,9 +228,25 @@ class FrameReportes(tk.Frame):
             messagebox.showerror("Error", "No se pudieron obtener los datos de la venta seleccionada.", parent=self)
             return
 
+        self._reimprimiendo = True
+        self.btn_reimprimir.config(state=tk.DISABLED, text="Imprimiendo...")
         cfg = database.obtener_configuracion()
-        exito, msg = ticket.imprimir_ticket(datos_ticket, cfg, abrir_cajon_tambien=False)
-        if exito:
-            messagebox.showinfo("Ticket Reimpreso", "El ticket del folio {} fue enviado a la impresora con éxito.".format(datos_ticket.get('folio', '')), parent=self)
-        else:
-            messagebox.showerror("Error de Impresora", "No se pudo imprimir el ticket:\n\n{}\n\nVerifique que la impresora esté encendida.".format(msg), parent=self)
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._reimprimiendo = False
+            try:
+                if self.btn_reimprimir.winfo_exists():
+                    self.btn_reimprimir.config(state=tk.NORMAL, text="Reimprimir Ticket")
+            except Exception:
+                pass
+            if exito:
+                messagebox.showinfo("Ticket Reimpreso", "El ticket del folio {} fue enviado a la impresora con éxito.".format(datos_ticket.get('folio', '')), parent=win_raiz)
+            else:
+                messagebox.showerror("Error de Impresora", "No se pudo imprimir el ticket:\n\n{}\n\nVerifique que la impresora esté encendida.".format(msg), parent=win_raiz)
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.imprimir_ticket(datos_ticket, cfg, abrir_cajon_tambien=False),
+            widget=self,
+            callback=_al_terminar
+        )

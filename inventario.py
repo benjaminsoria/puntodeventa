@@ -136,10 +136,12 @@ class DialogoProducto(object):
                 self.var_codigo.set(p['codigo'])
                 self.var_nombre.set(p['nombre'])
                 self.var_categoria.set(p['categoria'])
-                self.var_costo.set("{:.2f}".format(p['precio_costo']))
-                self.var_venta.set("{:.2f}".format(p['precio_venta']))
-                self.var_stock.set("{:.0f}".format(p['stock']) if p['stock'].is_integer() else "{:.2f}".format(p['stock']))
-                self.var_stock_min.set("{:.0f}".format(p['stock_minimo']) if p['stock_minimo'].is_integer() else "{:.2f}".format(p['stock_minimo']))
+                self.var_costo.set("{:.2f}".format(float(p['precio_costo'] or 0.0)))
+                self.var_venta.set("{:.2f}".format(float(p['precio_venta'] or 0.0)))
+                stock_val = float(p['stock'] or 0.0)
+                stock_min_val = float(p['stock_minimo'] or 0.0)
+                self.var_stock.set("{:.0f}".format(stock_val) if stock_val.is_integer() else "{:.2f}".format(stock_val))
+                self.var_stock_min.set("{:.0f}".format(stock_min_val) if stock_min_val.is_integer() else "{:.2f}".format(stock_min_val))
                 self.var_unidad.set(p['unidad'])
                 self.var_favorito.set(p['es_favorito'])
                 break
@@ -217,7 +219,8 @@ class DialogoEntradaStock(object):
         tk.Label(f, text="ENTRADA RÁPIDA DE DULCES", font=("Arial", 12, "bold"), fg="#2B6CB0", bg="#F7FAFC").pack()
         tk.Label(f, text=nombre_producto, font=("Arial", 11, "bold"), fg="#2D3748", bg="#F7FAFC", wraplength=350).pack(pady=4)
 
-        str_actual = "{:.0f}".format(stock_actual) if stock_actual.is_integer() else "{:.2f}".format(stock_actual)
+        stock_val = float(stock_actual or 0.0)
+        str_actual = "{:.0f}".format(stock_val) if stock_val.is_integer() else "{:.2f}".format(stock_val)
         tk.Label(f, text="Existencia actual: {} piezas".format(str_actual), font=("Arial", 10), fg="#718096", bg="#F7FAFC").pack(pady=2)
 
         f_cant = tk.Frame(f, bg="#F7FAFC")
@@ -521,11 +524,11 @@ class FrameInventario(_FrameBase):
         prods = database.obtener_todos_los_productos(solo_activos=True, filtro=texto, categoria=cat, solo_bajos=bajos)
 
         for p in prods:
-            costo = p['precio_costo']
-            venta = p['precio_venta']
+            costo = float(p['precio_costo'] or 0.0)
+            venta = float(p['precio_venta'] or 0.0)
             ganancia = venta - costo
-            stock = p['stock']
-            stock_min = p['stock_minimo']
+            stock = float(p['stock'] or 0.0)
+            stock_min = float(p['stock_minimo'] or 0.0)
 
             str_stock = "{:.0f}".format(stock) if stock.is_integer() else "{:.2f}".format(stock)
             str_min = "{:.0f}".format(stock_min) if stock_min.is_integer() else "{:.2f}".format(stock_min)

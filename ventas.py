@@ -118,6 +118,7 @@ class DialogoCobro(object):
         self.id_turno = id_turno
         self.callback_exito = callback_exito
         self.ticket_generado = None
+        self._cobrando = False
 
         self.top = tk.Toplevel(parent)
         self.top.title("Cobrar Venta")
@@ -198,8 +199,10 @@ class DialogoCobro(object):
 
         # Opciones de Impresión y Cajón
         cfg = database.obtener_configuracion()
-        auto_imprimir = bool(cfg.get('imprimir_automatico', 1))
-        auto_cajon = bool(cfg.get('abrir_cajon_automatico', 1))
+        val_imp = cfg.get('imprimir_automatico')
+        val_caj = cfg.get('abrir_cajon_automatico')
+        auto_imprimir = True if val_imp is None else bool(int(val_imp))
+        auto_cajon = True if val_caj is None else bool(int(val_caj))
 
         frame_opciones = tk.Frame(frame_principal, bg="#F0F4F8")
         frame_opciones.pack(pady=6)
@@ -259,6 +262,9 @@ class DialogoCobro(object):
             self.btn_confirmar.config(state=tk.DISABLED)
 
     def confirmar_cobro(self):
+        if self._cobrando:
+            return
+
         try:
             monto_pago = float(self.var_pago.get().strip())
         except ValueError:
@@ -269,12 +275,21 @@ class DialogoCobro(object):
             messagebox.showwarning("Atención", "El dinero recibido es menor que el total de la venta.", parent=self.top)
             return
 
+        self._cobrando = True
+        self.btn_confirmar.config(state=tk.DISABLED, text="Procesando cobro...")
+        self.top.unbind("<Return>")
+        self.top.unbind("<KP_Enter>")
+
         cambio = round(monto_pago - self.total, 2)
 
         # Registrar la venta en la base de datos
         exito, msg, datos_ticket = database.registrar_venta(self.id_turno, self.items_carrito, monto_pago, "Efectivo")
 
         if not exito:
+            self._cobrando = False
+            self.btn_confirmar.config(state=tk.NORMAL, text="CONFIRMAR COBRO (Enter)")
+            self.top.bind("<Return>", lambda event: self.confirmar_cobro())
+            self.top.bind("<KP_Enter>", lambda event: self.confirmar_cobro())
             messagebox.showerror("Error al guardar venta", msg, parent=self.top)
             return
 
@@ -285,41 +300,51 @@ class DialogoCobro(object):
 
         debe_imprimir = self.var_imprimir.get()
         debe_abrir_cajon = self.var_cajon.get()
-
-        error_periferico = None
-        if debe_imprimir:
-            # Imprime ticket y abre cajón en el mismo flujo si ambos están activos
-            ok_imp, msg_imp = ticket.imprimir_ticket(datos_ticket, cfg, abrir_cajon_tambien=debe_abrir_cajon)
-            if not ok_imp:
-                error_periferico = "Aviso de Impresora:\n" + msg_imp
-        elif debe_abrir_cajon:
-            # Si solo se solicitó abrir el cajón sin imprimir
-            ok_caj, msg_caj = ticket.abrir_cajon(cfg.get('impresora', ''))
-            if not ok_caj:
-                error_periferico = "Aviso de Cajón:\n" + msg_caj
+        win_raiz = self.parent.winfo_toplevel()
 
         self.top.destroy()
 
-        if error_periferico:
-            messagebox.showwarning(
-                "Aviso de Hardware",
-                "La venta se registró exitosamente, pero:\n\n"
-                "{}\n\nVerifique que la impresora esté encendida o revise [F5] Ajustes.".format(error_periferico),
-                parent=self.parent
-            )
-
-        # Mostrar mensaje de éxito con el cambio bien grande
-        self.mostrar_exito(cambio, datos_ticket.get('folio', ''))
+        # Mostrar cambio de inmediato sin esperar al puerto de impresión
+        win_exito = self.mostrar_exito(cambio, datos_ticket.get('folio', ''))
 
         if self.callback_exito:
             self.callback_exito()
 
+        if debe_imprimir or debe_abrir_cajon:
+            def _tarea_perifericos():
+                if debe_imprimir:
+                    ok_imp, msg_imp = ticket.imprimir_ticket(datos_ticket, cfg, abrir_cajon_tambien=debe_abrir_cajon)
+                    if not ok_imp:
+                        return False, "Aviso de Impresora:\n" + msg_imp
+                    return True, msg_imp
+                else:
+                    ok_caj, msg_caj = ticket.abrir_cajon(cfg.get('impresora', ''))
+                    if not ok_caj:
+                        return False, "Aviso de Cajón:\n" + msg_caj
+                    return True, msg_caj
+
+            def _al_terminar_hw(ok_hw, msg_hw):
+                if not ok_hw:
+                    try:
+                        parent_aviso = win_exito if (win_exito and win_exito.winfo_exists()) else win_raiz
+                    except Exception:
+                        parent_aviso = win_raiz
+                    messagebox.showwarning(
+                        "Aviso de Hardware",
+                        "La venta se registró exitosamente, pero:\n\n"
+                        "{}\n\nVerifique que la impresora esté encendida o revise [F5] Ajustes.".format(msg_hw),
+                        parent=parent_aviso
+                    )
+
+            ticket.ejecutar_en_segundo_plano(_tarea_perifericos, widget=win_raiz, callback=_al_terminar_hw)
+
     def mostrar_exito(self, cambio, folio):
-        win_exito = tk.Toplevel(self.parent)
+        win_raiz = self.parent.winfo_toplevel()
+        win_exito = tk.Toplevel(win_raiz)
         win_exito.title("¡Venta Exitosa!")
         win_exito.geometry("450x280")
         win_exito.resizable(False, False)
-        win_exito.transient(self.parent)
+        win_exito.transient(win_raiz)
         win_exito.grab_set()
 
         # Centrar
@@ -348,6 +373,7 @@ class DialogoCobro(object):
         win_exito.bind("<Return>", lambda e: win_exito.destroy())
         win_exito.bind("<KP_Enter>", lambda e: win_exito.destroy())
         win_exito.bind("<space>", lambda e: win_exito.destroy())
+        return win_exito
 
 
 class DialogoBuscarProducto(object):
@@ -772,6 +798,7 @@ class FrameVentas(_FrameBase):
         super(FrameVentas, self).__init__(parent, bg="#F7FAFC")
         self.app = app_principal
         self.carrito = [] # Lista de items en la venta actual
+        self._abriendo_cajon = False
 
         self.crear_interfaz()
         self.recargar_favoritos()
@@ -1159,14 +1186,33 @@ class FrameVentas(_FrameBase):
         self.app.actualizar_barra_estado()
 
     def abrir_cajon_manual(self):
-        """Dispara manualmente la apertura del cajón monedero."""
+        """Dispara manualmente la apertura del cajón monedero sin congelar la interfaz."""
+        if self._abriendo_cajon:
+            return
+        self._abriendo_cajon = True
+        self.btn_cajon.config(state=tk.DISABLED, text="Abriendo cajón...")
         cfg = database.obtener_configuracion()
-        exito, msg = ticket.abrir_cajon(cfg.get('impresora', ''))
-        if not exito:
-            messagebox.showwarning(
-                "Aviso de Cajón",
-                "No se pudo abrir el cajón de dinero:\n\n{}\n\n"
-                "Verifique que la impresora esté encendida, con cable USB/serial conectado\n"
-                "y el cable RJ11 del cajón conectado a la impresora.".format(msg),
-                parent=self
-            )
+        impresora = cfg.get('impresora', '')
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._abriendo_cajon = False
+            try:
+                if self.btn_cajon.winfo_exists():
+                    self.btn_cajon.config(state=tk.NORMAL, text="Abrir Cajón (F8)")
+            except Exception:
+                pass
+            if not exito:
+                messagebox.showwarning(
+                    "Aviso de Cajón",
+                    "No se pudo abrir el cajón de dinero:\n\n{}\n\n"
+                    "Verifique que la impresora esté encendida, con cable USB/serial conectado\n"
+                    "y el cable RJ11 del cajón conectado a la impresora.".format(msg),
+                    parent=win_raiz
+                )
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.abrir_cajon(impresora),
+            widget=self,
+            callback=_al_terminar
+        )

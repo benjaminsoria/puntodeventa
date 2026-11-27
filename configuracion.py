@@ -25,6 +25,7 @@ class FrameConfiguracion(tk.Frame):
     def __init__(self, parent, app_principal):
         super(FrameConfiguracion, self).__init__(parent, bg="#F7FAFC")
         self.app = app_principal
+        self._probando_hw = False
 
         self.crear_interfaz()
         self.cargar_configuracion()
@@ -84,13 +85,13 @@ class FrameConfiguracion(tk.Frame):
         f_pruebas = tk.LabelFrame(frame_centro, text=" Probar Conexión de Hardware ", font=("Arial", 9, "bold"), bg="#F7FAFC", fg="#4A5568", padx=8, pady=8)
         f_pruebas.pack(fill=tk.X, pady=(0, 10))
 
-        btn_test_imp = tk.Button(f_pruebas, text="Probar Impresión de Ticket", font=("Arial", 9, "bold"), bg="#3182CE", fg="white", pady=5,
-                                 command=self.probar_impresora)
-        btn_test_imp.pack(fill=tk.X, pady=2)
+        self.btn_test_imp = tk.Button(f_pruebas, text="Probar Impresión de Ticket", font=("Arial", 9, "bold"), bg="#3182CE", fg="white", pady=5,
+                                      command=self.probar_impresora)
+        self.btn_test_imp.pack(fill=tk.X, pady=2)
 
-        btn_test_caj = tk.Button(f_pruebas, text="Probar Abrir Cajón", font=("Arial", 9, "bold"), bg="#DD6B20", fg="white", pady=5,
-                                 command=self.probar_cajon)
-        btn_test_caj.pack(fill=tk.X, pady=2)
+        self.btn_test_caj = tk.Button(f_pruebas, text="Probar Abrir Cajón", font=("Arial", 9, "bold"), bg="#DD6B20", fg="white", pady=5,
+                                      command=self.probar_cajon)
+        self.btn_test_caj.pack(fill=tk.X, pady=2)
 
         # Opciones automáticas al cobrar
         tk.Label(frame_centro, text="Al confirmar una venta:", font=("Arial", 9, "bold"), bg="#F7FAFC").pack(anchor="w", pady=(4, 2))
@@ -176,15 +177,24 @@ class FrameConfiguracion(tk.Frame):
         self.var_direccion.set(cfg.get('direccion', ''))
         self.var_mensaje.set(cfg.get('mensaje_ticket', ''))
 
-        imp = cfg.get('impresora', '')
+        imp = cfg.get('impresora') or ''
         if not imp:
             self.var_impresora.set("(Predeterminada de Windows)")
         else:
             self.var_impresora.set(imp)
 
-        self.var_imp_auto.set(bool(int(cfg.get('imprimir_automatico', 1))))
-        self.var_cajon_auto.set(bool(int(cfg.get('abrir_cajon_automatico', 1))))
-        self.var_corte_papel.set(bool(int(cfg.get('cortar_papel', 1))))
+        def _a_bool(clave, defecto=True):
+            val = cfg.get(clave)
+            if val is None:
+                return defecto
+            try:
+                return bool(int(val))
+            except (ValueError, TypeError):
+                return defecto
+
+        self.var_imp_auto.set(_a_bool('imprimir_automatico', True))
+        self.var_cajon_auto.set(_a_bool('abrir_cajon_automatico', True))
+        self.var_corte_papel.set(_a_bool('cortar_papel', True))
         ancho_val = ticket.resolver_ancho_ticket(cfg.get('ancho_ticket', 40))
         self.var_ancho.set(str(ancho_val))
 
@@ -223,7 +233,20 @@ class FrameConfiguracion(tk.Frame):
         messagebox.showinfo("Guardado", "Los cambios han sido guardados correctamente.", parent=self)
         self.app.actualizar_titulo_tienda()
 
+    def _fijar_estado_pruebas(self, habilitado):
+        estado = tk.NORMAL if habilitado else tk.DISABLED
+        try:
+            self.btn_test_imp.config(state=estado)
+            self.btn_test_caj.config(state=estado)
+        except Exception:
+            pass
+
     def probar_impresora(self):
+        if self._probando_hw:
+            return
+        self._probando_hw = True
+        self._fijar_estado_pruebas(False)
+
         imp_sel = self.var_impresora.get().strip()
         if "(predeterminada" in imp_sel.lower():
             imp_sel = ""
@@ -233,44 +256,70 @@ class FrameConfiguracion(tk.Frame):
         except (ValueError, TypeError):
             ancho = 40
 
-        exito, msg = ticket.probar_impresion(imp_sel, ancho)
-        if exito:
-            messagebox.showinfo(
-                "Prueba de Impresión",
-                "¡Comando de impresión enviado con éxito!\n\n"
-                "Verifique que la impresora haya impreso el ticket de prueba.",
-                parent=self
-            )
-        else:
-            messagebox.showerror(
-                "Error de Impresora",
-                "No se pudo imprimir:\n\n{}\n\n"
-                "Verifique que la impresora esté encendida, con cable USB conectado\n"
-                "y con papel colocado correctamente.".format(msg),
-                parent=self
-            )
+        cortar = bool(self.var_corte_papel.get())
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._probando_hw = False
+            self._fijar_estado_pruebas(True)
+            if exito:
+                messagebox.showinfo(
+                    "Prueba de Impresión",
+                    "¡Comando de impresión enviado con éxito!\n\n"
+                    "Verifique que la impresora haya impreso el ticket de prueba.",
+                    parent=win_raiz
+                )
+            else:
+                messagebox.showerror(
+                    "Error de Impresora",
+                    "No se pudo imprimir:\n\n{}\n\n"
+                    "Verifique que la impresora esté encendida, con cable USB conectado\n"
+                    "y con papel colocado correctamente.".format(msg),
+                    parent=win_raiz
+                )
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.probar_impresion(imp_sel, ancho, cortar=cortar),
+            widget=self,
+            callback=_al_terminar
+        )
 
     def probar_cajon(self):
+        if self._probando_hw:
+            return
+        self._probando_hw = True
+        self._fijar_estado_pruebas(False)
+
         imp_sel = self.var_impresora.get().strip()
         if "(predeterminada" in imp_sel.lower():
             imp_sel = ""
 
-        exito, msg = ticket.probar_cajon(imp_sel)
-        if exito:
-            messagebox.showinfo(
-                "Prueba de Cajón",
-                "¡Pulso enviado al cajón de dinero con éxito!\n\n"
-                "Si no abrió, asegúrese de que el cable RJ11 (tipo telefónico)\n"
-                "esté conectado en la parte trasera de la impresora de tickets.",
-                parent=self
-            )
-        else:
-            messagebox.showerror(
-                "Error de Cajón",
-                "No se pudo enviar la orden de apertura:\n\n{}\n\n"
-                "Verifique que la impresora esté encendida y conectada a la computadora.".format(msg),
-                parent=self
-            )
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._probando_hw = False
+            self._fijar_estado_pruebas(True)
+            if exito:
+                messagebox.showinfo(
+                    "Prueba de Cajón",
+                    "¡Pulso enviado al cajón de dinero con éxito!\n\n"
+                    "Si no abrió, asegúrese de que el cable RJ11 (tipo telefónico)\n"
+                    "esté conectado en la parte trasera de la impresora de tickets.",
+                    parent=win_raiz
+                )
+            else:
+                messagebox.showerror(
+                    "Error de Cajón",
+                    "No se pudo enviar la orden de apertura:\n\n{}\n\n"
+                    "Verifique que la impresora esté encendida y conectada a la computadora.".format(msg),
+                    parent=win_raiz
+                )
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.probar_cajon(imp_sel),
+            widget=self,
+            callback=_al_terminar
+        )
 
     def hacer_respaldo_usb(self):
         carpeta_seleccionada = filedialog.askdirectory(title="Seleccione su Memoria USB o Carpeta de Respaldo", parent=self)

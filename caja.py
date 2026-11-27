@@ -180,9 +180,9 @@ class DialogoCorteCaja(object):
         entry_obs.pack(fill=tk.X, pady=(2, 10))
 
         # Botones
-        btn_cerrar = tk.Button(f, text="FINALIZAR CORTE Y CERRAR TURNO", font=("Arial", 12, "bold"), bg="#DD6B20", fg="white", pady=8,
-                               command=self.confirmar_cierre)
-        btn_cerrar.pack(fill=tk.X, pady=4)
+        self.btn_cerrar = tk.Button(f, text="FINALIZAR CORTE Y CERRAR TURNO", font=("Arial", 12, "bold"), bg="#DD6B20", fg="white", pady=8,
+                                    command=self.confirmar_cierre)
+        self.btn_cerrar.pack(fill=tk.X, pady=4)
 
         btn_cancel = tk.Button(f, text="Cancelar", font=("Arial", 10), bg="#E2E8F0", command=self.top.destroy)
         btn_cancel.pack(fill=tk.X)
@@ -218,23 +218,33 @@ class DialogoCorteCaja(object):
         movs = database.obtener_movimientos_turno(self.id_turno)
         ruta_archivo = ticket.guardar_corte_en_archivo(self.resumen, movs, cfg)
 
-        # Ofrecer impresión de corte en la impresora térmica si está disponible
+        # Preguntar por impresión antes de destruir el diálogo modal (para mantener parent=self.top válido)
         impresora = ticket.resolver_nombre_impresora(cfg.get('impresora', ''))
+        desea_imprimir = False
         if impresora:
-            if messagebox.askyesno("Imprimir Corte", "¿Desea imprimir el comprobante del corte de caja en la impresora térmica?", parent=self.top):
-                ok_imp, msg_imp = ticket.imprimir_corte(self.resumen, movs, cfg)
-                if not ok_imp:
-                    messagebox.showwarning("Aviso de Impresora", "No se pudo imprimir el comprobante del corte:\n\n{}".format(msg_imp), parent=self.parent)
+            desea_imprimir = messagebox.askyesno("Imprimir Corte", "¿Desea imprimir el comprobante del corte de caja en la impresora térmica?", parent=self.top)
 
+        win_raiz = self.parent.winfo_toplevel()
         self.top.destroy()
+
+        if self.callback_terminar:
+            self.callback_terminar()
 
         msg = "¡Turno cerrado exitosamente!\n\nEl reporte del corte se guardó en la carpeta 'cortes'."
         if ruta_archivo:
             msg += "\n\nArchivo:\n{}".format(os.path.basename(ruta_archivo))
-        messagebox.showinfo("Corte Realizado", msg, parent=self.parent)
+        messagebox.showinfo("Corte Realizado", msg, parent=win_raiz)
 
-        if self.callback_terminar:
-            self.callback_terminar()
+        if desea_imprimir:
+            def _al_terminar_imp(ok_imp, msg_imp):
+                if not ok_imp:
+                    messagebox.showwarning("Aviso de Impresora", "No se pudo imprimir el comprobante del corte:\n\n{}".format(msg_imp), parent=win_raiz)
+
+            ticket.ejecutar_en_segundo_plano(
+                lambda: ticket.imprimir_corte(self.resumen, movs, cfg),
+                widget=win_raiz,
+                callback=_al_terminar_imp
+            )
 
 
 class FrameCaja(tk.Frame):
@@ -243,6 +253,7 @@ class FrameCaja(tk.Frame):
     def __init__(self, parent, app_principal):
         super(FrameCaja, self).__init__(parent, bg="#F7FAFC")
         self.app = app_principal
+        self._abriendo_cajon = False
         self.crear_interfaz()
         self.recargar()
 
@@ -466,13 +477,32 @@ class FrameCaja(tk.Frame):
         self.app.actualizar_barra_estado()
 
     def abrir_cajon_manual(self):
-        """Abre el cajón de dinero manualmente."""
+        """Abre el cajón de dinero manualmente sin congelar la interfaz."""
+        if self._abriendo_cajon:
+            return
+        self._abriendo_cajon = True
+        self.btn_abrir_cajon.config(state=tk.DISABLED, text="Abriendo cajón...")
         cfg = database.obtener_configuracion()
-        exito, msg = ticket.abrir_cajon(cfg.get('impresora', ''))
-        if not exito:
-            messagebox.showwarning(
-                "Aviso de Cajón",
-                "No se pudo abrir el cajón de dinero:\n\n{}\n\n"
-                "Verifique que la impresora esté encendida y el cable RJ11 conectado.".format(msg),
-                parent=self
-            )
+        impresora = cfg.get('impresora', '')
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._abriendo_cajon = False
+            try:
+                if self.btn_abrir_cajon.winfo_exists():
+                    self.btn_abrir_cajon.config(state=tk.NORMAL, text="Abrir Cajón de Dinero (F8)")
+            except Exception:
+                pass
+            if not exito:
+                messagebox.showwarning(
+                    "Aviso de Cajón",
+                    "No se pudo abrir el cajón de dinero:\n\n{}\n\n"
+                    "Verifique que la impresora esté encendida y el cable RJ11 conectado.".format(msg),
+                    parent=win_raiz
+                )
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.abrir_cajon(impresora),
+            widget=self,
+            callback=_al_terminar
+        )

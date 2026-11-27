@@ -23,60 +23,86 @@ En este archivo SQLite se almacenan:
 
 ---
 
-## 📦 Parte 1: Cómo instalar la actualización (Exportación de Etiquetas en .doc) sin afectar tus datos
+## 📦 Parte 1: Cómo instalar la actualización (Estabilidad, Impresora y Cajón) sin afectar tus datos
 
-Los únicos archivos de código modificados/agregados en esta actualización son:
-1. `inventario.py` (Nuevo botón "Exportar Etiquetas (.doc)" y ventana de opciones en la pestaña de Inventario).
-2. `etiquetas.py` (Módulo autónomo para formatear etiquetas de 1.5 cm x 5.0 cm a 68 por página y guardarlas en el Escritorio).
-3. `MANUAL_DE_USUARIO.md` *(Documentación actualizada)*.
+Esta actualización corrige el error `Error al escribir en puerto LPT1: [Errno 22] Invalid argument`, evita que el programa se trabe o se cierre de golpe al cobrar/imprimir y reduce errores de LED rojo en impresoras térmicas.
+
+### 📋 Lista exacta de archivos que debes cambiar
+
+Copia y reemplaza **únicamente estos 8 archivos `.py`** en la carpeta del programa en la computadora de la dulcería:
+
+| Archivo a reemplazar | Qué corrige / mejora |
+| :--- | :--- |
+| **`ticket.py`** | Detección de impresoras USB/red con `EnumPrintersW`, escritura nativa Win32 para `LPT`/`COM`/`PRN` (sin `Errno 22`), pulso único seguro de cajón, respeto de la opción de corte en pruebas y ejecución en segundo plano con tiempo límite. |
+| **`ventas.py`** | Cobro sin congelar la ventana, prevención de doble cobro con `Enter`, y avisos de impresora/cajón sin bloquear diálogos modales. |
+| **`caja.py`** | Impresión del corte de caja y apertura manual de cajón en segundo plano, corrigiendo el bloqueo de ventanas modales al cerrar turno. |
+| **`configuracion.py`** | Pruebas de impresión y cajón sin congelar la pantalla, respeto del checkbox **"Cortar papel automáticamente"** al probar impresora y lectura segura de ajustes. |
+| **`reportes.py`** | Reimpresión de tickets en segundo plano sin trabar el historial y protección ante cantidades vacías. |
+| **`main.py`** | Registro automático de errores en `pos_errores.log` (evita cierres silenciosos en `pythonw.exe`) y bloqueo de atajos `F7`/`F8`/`F12` mientras hay una ventana modal abierta. |
+| **`database.py`** | Tiempo de espera de 15 s ante bloqueos de SQLite, cierre seguro de conexiones y normalización de valores vacíos en configuración. |
+| **`inventario.py`** | Protección al mostrar existencias y precios si algún registro llegara a tener valores vacíos. |
+
+**Archivos opcionales (no afectan el funcionamiento si no los copias):**
+- `test_pos.py` *(pruebas automáticas de desarrollo)*.
+- `MANUAL_ACTUALIZACION_Y_RESPALDOS.md` *(este manual)*.
+
+> **⛔ ARCHIVOS QUE NUNCA DEBES COPIAR NI REEMPLAZAR:**
+> - **`dulceria.db`** *(contiene tus productos, inventario, ventas y cortes reales de la tienda)*.
+> - Carpetas **`respaldos/`**, **`tickets/`** y **`cortes/`** de la computadora de la dulcería.
+> - No hace falta copiar la carpeta `__pycache__/` (Python la regenera automáticamente).
 
 > **GARANTÍA DE SEGURIDAD PARA TU BASE DE DATOS:**  
-> La estructura de la base de datos **`dulceria.db` no sufre ninguna modificación ni requiere migraciones**. Tus productos, precios, historial de ventas, cortes de caja y turnos se mantienen 100% intactos.
+> La estructura de **`dulceria.db` no cambia ni requiere migraciones**. Todos tus productos, precios, historial de ventas, turnos y cortes de caja se conservan intactos.
 
 ---
 
-### Procedimiento Recomendado de Actualización (Paso a Paso):
+### Procedimiento Paso a Paso para Actualizar
 
-#### Paso 1: Cerrar el programa en la computadora de la dulcería
-Asegúrate de que el Punto de Venta esté completamente cerrado antes de copiar o reemplazar archivos.
+#### Paso 1: Cerrar el Punto de Venta en la computadora de la dulcería
+Asegúrate de que el programa esté completamente cerrado antes de copiar los archivos.
 
-#### Paso 2: Respaldo preventivo (Recomendado)
-Antes de copiar archivos, haz una copia de seguridad rápida de tu base de datos `dulceria.db` en tu memoria USB (ver Parte 2).
+#### Paso 2: Hacer respaldo preventivo
+Antes de reemplazar nada, haz una copia de seguridad de `dulceria.db` en tu memoria USB (ver **Parte 2** más abajo).
 
-#### Paso 3: Preparar la memoria USB con los archivos actualizados
-En la memoria USB (Pendrive), copia **únicamente los siguientes archivos**:
+#### Paso 3: Preparar la memoria USB
+Desde tu computadora de desarrollo, copia a una carpeta en tu memoria USB (por ejemplo `Actualizacion_POS`) **solo estos 8 archivos**:
+- `ticket.py`
+- `ventas.py`
+- `caja.py`
+- `configuracion.py`
+- `reportes.py`
+- `main.py`
+- `database.py`
 - `inventario.py`
-- `etiquetas.py`
-- `MANUAL_DE_USUARIO.md` *(opcional)*
-- `MANUAL_ACTUALIZACION_Y_RESPALDOS.md` *(opcional)*
 
-*(⚠️ NUNCA copies ni lleves el archivo `dulceria.db` desde tu máquina personal hacia la tienda, para no sobreescribir las ventas reales de la dulcería).*
+*(Opcionalmente puedes copiar `MANUAL_ACTUALIZACION_Y_RESPALDOS.md` y `test_pos.py`, pero **NUNCA** copies `dulceria.db`).*
 
-#### Paso 4: Pegar en la computadora de la dulcería
+#### Paso 4: Reemplazar los archivos en la computadora de la dulcería
 1. Conecta la memoria USB en la computadora de la dulcería.
-2. Abre la memoria USB y copia los archivos `inventario.py` y `etiquetas.py`.
-3. Ve a la carpeta donde está instalado el sistema (usualmente `C:\puntodeventa\` o en el Escritorio).
-4. Pega los archivos (`Ctrl + V`). Cuando Windows te pregunte si deseas **Reemplazar / Sobreescribir**, selecciona **"Sí a todo"**.
+2. Abre la carpeta donde está instalado el sistema (usualmente `C:\puntodeventa\`).
+3. Selecciona los **8 archivos `.py`** en tu memoria USB, cópialos (`Ctrl + C`) y pégalos (`Ctrl + V`) dentro de `C:\puntodeventa\`.
+4. Cuando Windows pregunte si deseas **Reemplazar / Sobreescribir** los archivos existentes, elige **"Sí a todo"**.
 
-#### Paso 5: Abrir el sistema y generar tus etiquetas
-1. Inicia el sistema con el acceso directo habitual (`iniciar_pos.bat`).
-2. Presiona la tecla **F2** o haz clic en la pestaña **[F2] INVENTARIO**.
-3. En la barra de botones inferior verás el nuevo botón morado:  
-   **`Exportar Etiquetas (.doc)`**.
-4. Haz clic en él. Aparecerá la ventana de opciones:
-   - Puedes exportar todos los dulces, o solo los que tengas filtrados.
-   - Puedes indicar cuántas copias por dulce deseas (por defecto 1 copia para mostrador).
-5. Presiona **Enter** o haz clic en **`Generar Etiquetas en Escritorio`**.
-6. En tu **Escritorio** aparecerá el archivo generado con la fecha del día:  
-   ```text
-   etiquetas_AAAA-MM-DD.doc
-   ```
-7. Ábrelo con Microsoft Word, WordPad o LibreOffice y verás la cuadrícula lista con 68 etiquetas por página para mandar a imprimir.
+#### Paso 5: Configurar correctamente la impresora tras actualizar (Muy importante)
+1. Abre el sistema normalmente con `iniciar_pos.bat`.
+2. Presiona **`F5`** (o entra a la pestaña **`AJUSTES / USB (F5)`**).
+3. En **Impresora de Tickets**, haz clic en **"Buscar Impresoras Conectadas"**.
+4. **Si tu impresora se conecta por cable USB**:
+   - Selecciona en la lista el **nombre exacto de tu impresora en Windows** (por ejemplo `POS-58`, `POS-80`, `EPSON TM-...`, o `(Predeterminada de Windows)` si ya está marcada como predeterminada en Windows).
+   - **No dejes seleccionado `LPT1`** (ese puerto es solo para cable paralelo LPT antiguo; por eso aparecía el error `[Errno 22]`).
+5. **Si tu impresora NO tiene cortador automático de papel** (corte manual con sierra):
+   - Desmarca la casilla **"Cortar papel automáticamente"** para evitar que la impresora encienda el LED de error.
+6. Haz clic en **"Guardar Cambios de Impresora"**.
+7. Prueba primero con **"Probar Impresión de Ticket"** y luego con **"Probar Abrir Cajón"**.
+
+#### Paso 6: Qué revisar si llega a ocurrir algún fallo inesperado
+Si alguna vez el sistema muestra un error o falla al abrir, revisa el archivo **`pos_errores.log`** que se genera automáticamente dentro de `C:\puntodeventa\`; ahí quedará guardado el detalle exacto con fecha y hora.
 
 ---
 
-## 🖨️ Historial de Actualizaciones Previas (Impresora 70 mm)
-*(Para consultar cómo configurar impresoras de 70 mm en Ajustes F5, consulte la sección anterior en este mismo manual).*
+## 🏷️ Historial de Actualizaciones Previas
+- **Exportación de Etiquetas (.doc):** Agregó `etiquetas.py` y el botón **"Exportar Etiquetas (.doc)"** en `inventario.py` (68 etiquetas por hoja Carta, 1.5 cm x 5.0 cm).
+- **Impresora 70 mm:** Soporte de ancho de 36 columnas en `ticket.py` y `configuracion.py`.
 
 ---
 

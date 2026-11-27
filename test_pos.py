@@ -447,5 +447,70 @@ class TestPuntoDeVenta(unittest.TestCase):
         p_restaurado = database.buscar_producto_por_codigo("101")
         self.assertEqual(p_restaurado['stock'], stock_antes)
 
+    def test_puertos_comandos_escpos_y_segundo_plano(self):
+        import time
+        import ticket
+
+        # 1. Detección estricta de puertos directos (evita confundir nombres de impresoras)
+        self.assertTrue(ticket._es_puerto_directo("LPT1"))
+        self.assertTrue(ticket._es_puerto_directo("lpt1:"))
+        self.assertTrue(ticket._es_puerto_directo("COM3"))
+        self.assertTrue(ticket._es_puerto_directo("PRN"))
+        self.assertFalse(ticket._es_puerto_directo("Compumax POS-58"))
+        self.assertFalse(ticket._es_puerto_directo("POS-80"))
+        self.assertEqual(ticket._normalizar_puerto_directo("lpt1:"), "LPT1")
+
+        # 2. Mensajes claros para errores Win32 comunes en puertos LPT/COM
+        msg_err2 = ticket._describir_error_puerto_win32("LPT1", 2)
+        self.assertIn("LPT1", msg_err2)
+        self.assertIn("USB", msg_err2)
+        msg_err87 = ticket._describir_error_puerto_win32("LPT1", 87)
+        self.assertIn("USB", msg_err87)
+
+        # 3. Pulso único de cajón (sin ráfaga DLE DC4 de 500ms) y al final del ticket
+        self.assertNotIn(b"\x10\x14\x01\x00\x05", ticket.CMD_ABRIR_CAJON)
+        datos_v = {
+            'folio': 'T-88888',
+            'fecha_hora': '2026-11-26 12:00:00',
+            'total': 10.0,
+            'pago_con': 20.0,
+            'cambio': 10.0,
+            'articulos': [{'nombre': 'Mazapan', 'cantidad': 1, 'precio': 10.0, 'subtotal': 10.0}]
+        }
+        bytes_t = ticket.generar_bytes_ticket(datos_v, {'ancho_ticket': 40}, abrir_cajon=True, cortar=True)
+        self.assertTrue(bytes_t.endswith(ticket.CMD_ABRIR_CAJON))
+
+        # 4. probar_impresion respeta cortar=False para impresoras sin cuchilla
+        captura = []
+        original_enviar = ticket.enviar_raw_a_impresora
+        try:
+            def fake_enviar(nombre, datos, doc_name="Ticket POS"):
+                captura.append((nombre, datos, doc_name))
+                return True, "OK"
+
+            ticket.enviar_raw_a_impresora = fake_enviar
+            ok_sin_corte, _ = ticket.probar_impresion("POS-58", 32, cortar=False)
+            self.assertTrue(ok_sin_corte)
+            self.assertNotIn(ticket.CMD_CORTE_PAPEL, captura[-1][1])
+
+            ok_con_corte, _ = ticket.probar_impresion("POS-58", 32, cortar=True)
+            self.assertTrue(ok_con_corte)
+            self.assertIn(ticket.CMD_CORTE_PAPEL, captura[-1][1])
+        finally:
+            ticket.enviar_raw_a_impresora = original_enviar
+
+        # 5. Ejecución en segundo plano con resultado y timeout
+        ok_bg, msg_bg = ticket.ejecutar_en_segundo_plano(lambda: (True, "Listo"), timeout_seg=2.0)
+        self.assertTrue(ok_bg)
+        self.assertEqual(msg_bg, "Listo")
+
+        ok_to, msg_to = ticket.ejecutar_en_segundo_plano(lambda: (time.sleep(0.3) or True, "Tarde"), timeout_seg=0.05)
+        self.assertFalse(ok_to)
+        self.assertIn("Tiempo de espera", msg_to)
+
+        # 6. Manejo seguro de banderas nulas en configuración
+        self.assertTrue(ticket._bool_cfg({'cortar_papel': None}, 'cortar_papel', True))
+        self.assertFalse(ticket._bool_cfg({'cortar_papel': 0}, 'cortar_papel', True))
+
 if __name__ == '__main__':
     unittest.main()

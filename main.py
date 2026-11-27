@@ -8,6 +8,7 @@ Construido únicamente con la biblioteca estándar de Python (Tkinter + SQLite3)
 import sys
 import os
 import datetime
+import traceback
 
 # Importación segura de Tkinter
 try:
@@ -133,14 +134,40 @@ class AppPuntoDeVenta(tk.Tk):
         lbl_version.pack(side=tk.RIGHT)
 
     def configurar_atajos(self):
-        self.bind("<F1>", lambda e: self.notebook.select(0))
-        self.bind("<F2>", lambda e: self.notebook.select(1))
-        self.bind("<F3>", lambda e: self.notebook.select(2))
-        self.bind("<F4>", lambda e: self.notebook.select(3))
-        self.bind("<F5>", lambda e: self.notebook.select(4))
-        self.bind("<F7>", lambda e: self.pantalla_ventas.abrir_dialogo_no_catalogado())
-        self.bind("<F8>", lambda e: self.pantalla_ventas.abrir_cajon_manual())
-        self.bind("<F12>", lambda e: self.pantalla_ventas.iniciar_cobro())
+        self.bind("<F1>", lambda e: self._cambiar_pestana_si_libre(0))
+        self.bind("<F2>", lambda e: self._cambiar_pestana_si_libre(1))
+        self.bind("<F3>", lambda e: self._cambiar_pestana_si_libre(2))
+        self.bind("<F4>", lambda e: self._cambiar_pestana_si_libre(3))
+        self.bind("<F5>", lambda e: self._cambiar_pestana_si_libre(4))
+        self.bind("<F7>", lambda e: self._ejecutar_si_libre(self.pantalla_ventas.abrir_dialogo_no_catalogado))
+        self.bind("<F8>", lambda e: self._ejecutar_si_libre(self.pantalla_ventas.abrir_cajon_manual))
+        self.bind("<F12>", lambda e: self._ejecutar_si_libre(self.pantalla_ventas.iniciar_cobro))
+
+    def _hay_dialogo_modal_abierto(self):
+        try:
+            return self.grab_current() is not None
+        except Exception:
+            return False
+
+    def _cambiar_pestana_si_libre(self, idx):
+        if not self._hay_dialogo_modal_abierto():
+            self.notebook.select(idx)
+
+    def _ejecutar_si_libre(self, accion):
+        if not self._hay_dialogo_modal_abierto():
+            accion()
+
+    def report_callback_exception(self, exc, val, tb):
+        registrar_error_log("Error en interfaz Tkinter", exc, val, tb)
+        try:
+            messagebox.showerror(
+                "Error Inesperado",
+                "Ocurrió un error al procesar la acción:\n\n{}\n\n"
+                "Se guardó el detalle en 'pos_errores.log'.".format(val),
+                parent=self
+            )
+        except Exception:
+            pass
 
     def al_cambiar_pestana(self, event):
         idx = self.notebook.index(self.notebook.select())
@@ -180,9 +207,47 @@ class AppPuntoDeVenta(tk.Tk):
         self.notebook.select(2)
         self.pantalla_caja.abrir_turno_dialogo()
 
+def registrar_error_log(contexto, exc_type, exc_value, exc_tb):
+    """Guarda cualquier excepción no controlada en pos_errores.log (útil con pythonw.exe)."""
+    try:
+        directorio_base = os.path.dirname(os.path.abspath(__file__))
+        ruta_log = os.path.join(directorio_base, "pos_errores.log")
+        fecha = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        detalle = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        with open(ruta_log, "a", encoding="utf-8", errors="replace") as f:
+            f.write("[{}] {}\n{}\n{}\n".format(fecha, contexto, detalle, "-" * 60))
+    except Exception:
+        pass
+
+
+def _manejador_excepcion_global(exc_type, exc_value, exc_tb):
+    registrar_error_log("Excepción global no controlada", exc_type, exc_value, exc_tb)
+    if sys.__excepthook__:
+        try:
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+        except Exception:
+            pass
+
+
 def main():
-    app = AppPuntoDeVenta()
-    app.mainloop()
+    sys.excepthook = _manejador_excepcion_global
+    try:
+        app = AppPuntoDeVenta()
+        app.mainloop()
+    except Exception as e:
+        registrar_error_log("Error crítico al iniciar el sistema", type(e), e, e.__traceback__)
+        try:
+            raiz = tk.Tk()
+            raiz.withdraw()
+            messagebox.showerror(
+                "Error al Iniciar POS",
+                "No se pudo iniciar el Punto de Venta:\n\n{}\n\n"
+                "Revise el archivo 'pos_errores.log' para más detalles.".format(e)
+            )
+            raiz.destroy()
+        except Exception:
+            pass
+
 
 if __name__ == "__main__":
     main()

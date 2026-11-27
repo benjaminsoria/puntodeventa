@@ -17,9 +17,9 @@ def obtener_ruta_db():
     return os.path.join(directorio_base, DB_FILENAME)
 
 def conectar_db():
-    """Crea una conexión con SQLite y habilita claves foráneas."""
+    """Crea una conexión con SQLite, tiempo de espera ante bloqueos y claves foráneas."""
     ruta = obtener_ruta_db()
-    conn = sqlite3.connect(ruta)
+    conn = sqlite3.connect(ruta, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -197,17 +197,25 @@ def inicializar_db():
 def obtener_configuracion():
     """Obtiene los datos de configuración del negocio y de impresión."""
     conn = conectar_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM configuracion WHERE id = 1")
-    row = cursor.fetchone()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM configuracion WHERE id = 1")
+        row = cursor.fetchone()
+    finally:
+        conn.close()
+
     if row:
         cfg = dict(row)
-        cfg.setdefault('ancho_ticket', 40)
-        cfg.setdefault('impresora', '')
-        cfg.setdefault('imprimir_automatico', 1)
-        cfg.setdefault('abrir_cajon_automatico', 1)
-        cfg.setdefault('cortar_papel', 1)
+        if cfg.get('ancho_ticket') is None:
+            cfg['ancho_ticket'] = 40
+        if cfg.get('impresora') is None:
+            cfg['impresora'] = ''
+        if cfg.get('imprimir_automatico') is None:
+            cfg['imprimir_automatico'] = 1
+        if cfg.get('abrir_cajon_automatico') is None:
+            cfg['abrir_cajon_automatico'] = 1
+        if cfg.get('cortar_papel') is None:
+            cfg['cortar_papel'] = 1
         return cfg
     return {
         'nombre_tienda': 'Mi Dulcería',
@@ -226,25 +234,27 @@ def guardar_configuracion(nombre, telefono, direccion, mensaje, ancho=40,
                           abrir_cajon_automatico=None, cortar_papel=None):
     """Actualiza los datos de configuración de la tienda y periféricos."""
     conn = conectar_db()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute("SELECT * FROM configuracion WHERE id = 1")
-    actual = dict(cursor.fetchone() or {})
+        cursor.execute("SELECT * FROM configuracion WHERE id = 1")
+        actual = dict(cursor.fetchone() or {})
 
-    imp_final = impresora.strip() if impresora is not None else actual.get('impresora', '')
-    imp_auto = int(imprimir_automatico) if imprimir_automatico is not None else actual.get('imprimir_automatico', 1)
-    cajon_auto = int(abrir_cajon_automatico) if abrir_cajon_automatico is not None else actual.get('abrir_cajon_automatico', 1)
-    corte_auto = int(cortar_papel) if cortar_papel is not None else actual.get('cortar_papel', 1)
+        imp_final = impresora.strip() if impresora is not None else (actual.get('impresora') or '')
+        imp_auto = int(imprimir_automatico) if imprimir_automatico is not None else (actual.get('imprimir_automatico') if actual.get('imprimir_automatico') is not None else 1)
+        cajon_auto = int(abrir_cajon_automatico) if abrir_cajon_automatico is not None else (actual.get('abrir_cajon_automatico') if actual.get('abrir_cajon_automatico') is not None else 1)
+        corte_auto = int(cortar_papel) if cortar_papel is not None else (actual.get('cortar_papel') if actual.get('cortar_papel') is not None else 1)
 
-    cursor.execute("""
-    UPDATE configuracion
-    SET nombre_tienda = ?, telefono = ?, direccion = ?, mensaje_ticket = ?, ancho_ticket = ?,
-        impresora = ?, imprimir_automatico = ?, abrir_cajon_automatico = ?, cortar_papel = ?
-    WHERE id = 1
-    """, (nombre.strip(), telefono.strip(), direccion.strip(), mensaje.strip(), int(ancho),
-          imp_final, imp_auto, cajon_auto, corte_auto))
-    conn.commit()
-    conn.close()
+        cursor.execute("""
+        UPDATE configuracion
+        SET nombre_tienda = ?, telefono = ?, direccion = ?, mensaje_ticket = ?, ancho_ticket = ?,
+            impresora = ?, imprimir_automatico = ?, abrir_cajon_automatico = ?, cortar_papel = ?
+        WHERE id = 1
+        """, (nombre.strip(), telefono.strip(), direccion.strip(), mensaje.strip(), int(ancho),
+              imp_final, imp_auto, cajon_auto, corte_auto))
+        conn.commit()
+    finally:
+        conn.close()
 
 # ==========================================================
 # GESTIÓN DE PRODUCTOS E INVENTARIO
