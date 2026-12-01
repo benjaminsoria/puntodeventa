@@ -725,30 +725,225 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
             return False, "Error al enviar a impresora compartida {}: {}".format(nombre_destino, str(e))
 
     # Caso 4: Spooler de Windows mediante winspool.drv (Windows XP SP3 a Windows 11)
+    return _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name)
+
+
+# ----------------------------------------------------------
+# Verificación del estado real de la impresora y su cola
+# ----------------------------------------------------------
+# Antes, WritePrinter devolvía "éxito" en cuanto Windows aceptaba el trabajo,
+# aunque la impresora estuviera en error (LED rojo) y el trabajo se quedara
+# atorado en la cola bloqueando todas las impresiones siguientes.
+
+# Bits de JOB_INFO_1.Status
+JOB_STATUS_PAUSED = 0x00000001
+JOB_STATUS_ERROR = 0x00000002
+JOB_STATUS_DELETING = 0x00000004
+JOB_STATUS_OFFLINE = 0x00000020
+JOB_STATUS_PAPEROUT = 0x00000040
+JOB_STATUS_PRINTED = 0x00000080
+JOB_STATUS_DELETED = 0x00000100
+JOB_STATUS_BLOCKED_DEVQ = 0x00000200
+JOB_STATUS_USER_INTERVENTION = 0x00000400
+JOB_STATUS_COMPLETE = 0x00001000
+JOB_STATUS_FALLA = (JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT |
+                    JOB_STATUS_BLOCKED_DEVQ | JOB_STATUS_USER_INTERVENTION)
+JOB_STATUS_TERMINADO = JOB_STATUS_PRINTED | JOB_STATUS_COMPLETE | JOB_STATUS_DELETED | JOB_STATUS_DELETING
+
+# Bits de PRINTER_INFO_2.Status
+PRINTER_STATUS_PAUSED = 0x00000001
+PRINTER_STATUS_ERROR = 0x00000002
+PRINTER_STATUS_PAPER_JAM = 0x00000008
+PRINTER_STATUS_PAPER_OUT = 0x00000010
+PRINTER_STATUS_PAPER_PROBLEM = 0x00000040
+PRINTER_STATUS_OFFLINE = 0x00000080
+PRINTER_STATUS_NOT_AVAILABLE = 0x00001000
+PRINTER_STATUS_USER_INTERVENTION = 0x00100000
+PRINTER_STATUS_DOOR_OPEN = 0x00400000
+PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400
+
+JOB_CONTROL_DELETE = 5
+
+# Tiempo máximo que se espera a que el trabajo salga de la cola de Windows.
+# Con el búfer estándar de 4 KB de la TM-U220 un ticket sale de la cola en ~1 s.
+ESPERA_COLA_SEG = 8.0
+
+AYUDA_LED_ROJO = (
+    "Revise la impresora: si tiene el LED rojo (ERROR) encendido verifique que la tapa "
+    "esté bien cerrada, que haya papel y que la cinta esté bien colocada. "
+    "Si su impresora NO tiene cortador (ej. EPSON TM-U220D / TM-U220PD), desactive "
+    "'Cortar papel automáticamente' en [F5] Ajustes. Después apague y encienda la impresora "
+    "y use 'Limpiar Cola de Impresión' en [F5] Ajustes."
+)
+
+if ctypes and wintypes:
+    class JOB_INFO_1W(ctypes.Structure):
+        _fields_ = [
+            ("JobId", wintypes.DWORD),
+            ("pPrinterName", wintypes.LPWSTR),
+            ("pMachineName", wintypes.LPWSTR),
+            ("pUserName", wintypes.LPWSTR),
+            ("pDocument", wintypes.LPWSTR),
+            ("pDatatype", wintypes.LPWSTR),
+            ("pStatus", wintypes.LPWSTR),
+            ("Status", wintypes.DWORD),
+            ("Priority", wintypes.DWORD),
+            ("Position", wintypes.DWORD),
+            ("TotalPages", wintypes.DWORD),
+            ("PagesPrinted", wintypes.DWORD),
+            ("Submitted", wintypes.WORD * 8),   # SYSTEMTIME
+        ]
+
+    class PRINTER_INFO_2W(ctypes.Structure):
+        _fields_ = [
+            ("pServerName", wintypes.LPWSTR),
+            ("pPrinterName", wintypes.LPWSTR),
+            ("pShareName", wintypes.LPWSTR),
+            ("pPortName", wintypes.LPWSTR),
+            ("pDriverName", wintypes.LPWSTR),
+            ("pComment", wintypes.LPWSTR),
+            ("pLocation", wintypes.LPWSTR),
+            ("pDevMode", ctypes.c_void_p),
+            ("pSepFile", wintypes.LPWSTR),
+            ("pPrintProcessor", wintypes.LPWSTR),
+            ("pDatatype", wintypes.LPWSTR),
+            ("pParameters", wintypes.LPWSTR),
+            ("pSecurityDescriptor", ctypes.c_void_p),
+            ("Attributes", wintypes.DWORD),
+            ("Priority", wintypes.DWORD),
+            ("DefaultPriority", wintypes.DWORD),
+            ("StartTime", wintypes.DWORD),
+            ("UntilTime", wintypes.DWORD),
+            ("Status", wintypes.DWORD),
+            ("cJobs", wintypes.DWORD),
+            ("AveragePPM", wintypes.DWORD),
+        ]
+else:
+    JOB_INFO_1W = None
+    PRINTER_INFO_2W = None
+
+
+def _cargar_winspool():
+    """Carga winspool.drv con las firmas Win32 explícitas que usa este módulo."""
+    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    HANDLE, DWORD, BOOL = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+    PDWORD = ctypes.POINTER(DWORD)
+
+    winspool.OpenPrinterW.argtypes = [wintypes.LPWSTR, ctypes.POINTER(HANDLE), ctypes.c_void_p]
+    winspool.OpenPrinterW.restype = BOOL
+    winspool.StartDocPrinterW.argtypes = [HANDLE, DWORD, ctypes.c_void_p]
+    winspool.StartDocPrinterW.restype = DWORD
+    winspool.StartPagePrinter.argtypes = [HANDLE]
+    winspool.StartPagePrinter.restype = BOOL
+    winspool.WritePrinter.argtypes = [HANDLE, ctypes.c_void_p, DWORD, PDWORD]
+    winspool.WritePrinter.restype = BOOL
+    winspool.EndPagePrinter.argtypes = [HANDLE]
+    winspool.EndPagePrinter.restype = BOOL
+    winspool.EndDocPrinter.argtypes = [HANDLE]
+    winspool.EndDocPrinter.restype = BOOL
+    winspool.ClosePrinter.argtypes = [HANDLE]
+    winspool.ClosePrinter.restype = BOOL
+    winspool.GetPrinterW.argtypes = [HANDLE, DWORD, ctypes.c_void_p, DWORD, PDWORD]
+    winspool.GetPrinterW.restype = BOOL
+    winspool.GetJobW.argtypes = [HANDLE, DWORD, DWORD, ctypes.c_void_p, DWORD, PDWORD]
+    winspool.GetJobW.restype = BOOL
+    winspool.EnumJobsW.argtypes = [HANDLE, DWORD, DWORD, DWORD, ctypes.c_void_p, DWORD, PDWORD, PDWORD]
+    winspool.EnumJobsW.restype = BOOL
+    winspool.SetJobW.argtypes = [HANDLE, DWORD, DWORD, ctypes.c_void_p, DWORD]
+    winspool.SetJobW.restype = BOOL
+    return winspool
+
+
+def _leer_estado_impresora(winspool, hPrinter):
+    """Devuelve (Status, Attributes, cJobs) de la impresora o None si no se pudo leer."""
     try:
-        winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+        needed = wintypes.DWORD(0)
+        winspool.GetPrinterW(hPrinter, 2, None, 0, ctypes.byref(needed))
+        if needed.value == 0:
+            return None
+        buf = ctypes.create_string_buffer(needed.value)
+        if not winspool.GetPrinterW(hPrinter, 2, buf, needed.value, ctypes.byref(needed)):
+            return None
+        info = ctypes.cast(buf, ctypes.POINTER(PRINTER_INFO_2W))[0]
+        return info.Status, info.Attributes, info.cJobs
+    except Exception:
+        return None
 
-        # Configurar firmas de funciones Win32
-        winspool.OpenPrinterW.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.HANDLE), ctypes.c_void_p]
-        winspool.OpenPrinterW.restype = wintypes.BOOL
 
-        winspool.StartDocPrinterW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p]
-        winspool.StartDocPrinterW.restype = wintypes.DWORD
+def _listar_trabajos(winspool, hPrinter):
+    """Devuelve lista de (JobId, documento, Status) de la cola de la impresora."""
+    trabajos = []
+    try:
+        needed = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+        winspool.EnumJobsW(hPrinter, 0, 255, 1, None, 0, ctypes.byref(needed), ctypes.byref(returned))
+        if needed.value == 0:
+            return trabajos
+        buf = ctypes.create_string_buffer(needed.value)
+        if winspool.EnumJobsW(hPrinter, 0, 255, 1, buf, needed.value, ctypes.byref(needed), ctypes.byref(returned)):
+            infos = ctypes.cast(buf, ctypes.POINTER(JOB_INFO_1W))
+            for i in range(returned.value):
+                trabajos.append((infos[i].JobId, infos[i].pDocument or "", infos[i].Status))
+    except Exception:
+        pass
+    return trabajos
 
-        winspool.StartPagePrinter.argtypes = [wintypes.HANDLE]
-        winspool.StartPagePrinter.restype = wintypes.BOOL
 
-        winspool.WritePrinter.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-        winspool.WritePrinter.restype = wintypes.BOOL
+def _leer_estado_trabajo(winspool, hPrinter, job_id):
+    """Devuelve el Status del trabajo, o None si ya no existe en la cola (ya se envió)."""
+    try:
+        needed = wintypes.DWORD(0)
+        winspool.GetJobW(hPrinter, job_id, 1, None, 0, ctypes.byref(needed))
+        if needed.value == 0:
+            return None
+        buf = ctypes.create_string_buffer(needed.value)
+        if not winspool.GetJobW(hPrinter, job_id, 1, buf, needed.value, ctypes.byref(needed)):
+            return None
+        return ctypes.cast(buf, ctypes.POINTER(JOB_INFO_1W))[0].Status
+    except Exception:
+        return None
 
-        winspool.EndPagePrinter.argtypes = [wintypes.HANDLE]
-        winspool.EndPagePrinter.restype = wintypes.BOOL
 
-        winspool.EndDocPrinter.argtypes = [wintypes.HANDLE]
-        winspool.EndDocPrinter.restype = wintypes.BOOL
+def describir_estado_impresora(status, attributes=0):
+    """Traduce los bits de estado de la impresora de Windows a un mensaje en español (o None si está bien)."""
+    if attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE:
+        return ("Windows tiene la impresora en modo 'Usar impresora sin conexión'. "
+                "Abra Impresoras y faxes, haga clic derecho sobre la impresora y desmarque esa opción.")
+    if status & PRINTER_STATUS_PAUSED:
+        return ("La cola de la impresora está en pausa. Abra Impresoras y faxes, haga clic derecho "
+                "sobre la impresora y elija 'Reanudar impresión'.")
+    if status & (PRINTER_STATUS_PAPER_OUT | PRINTER_STATUS_PAPER_PROBLEM | PRINTER_STATUS_PAPER_JAM):
+        return "La impresora reporta falta de papel o papel atorado."
+    if status & PRINTER_STATUS_DOOR_OPEN:
+        return "La impresora reporta la tapa abierta."
+    if status & (PRINTER_STATUS_OFFLINE | PRINTER_STATUS_NOT_AVAILABLE):
+        return "La impresora está apagada, desconectada o fuera de línea."
+    if status & (PRINTER_STATUS_ERROR | PRINTER_STATUS_USER_INTERVENTION):
+        return "La impresora está en estado de error (LED rojo)."
+    return None
 
-        winspool.ClosePrinter.argtypes = [wintypes.HANDLE]
-        winspool.ClosePrinter.restype = wintypes.BOOL
+
+def _describir_estado_trabajo(status):
+    if status & JOB_STATUS_PAPEROUT:
+        return "La impresora reporta falta de papel."
+    if status & JOB_STATUS_OFFLINE:
+        return "La impresora está apagada, desconectada o fuera de línea."
+    if status & (JOB_STATUS_ERROR | JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ):
+        return "La impresora está en estado de error (LED rojo) y no aceptó el trabajo."
+    if status & JOB_STATUS_PAUSED:
+        return "El trabajo de impresión quedó en pausa."
+    return None
+
+
+def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_seg=None):
+    """
+    Envía datos RAW por el spooler de Windows y VERIFICA que el trabajo realmente
+    salga de la cola hacia la impresora. Devuelve (ok, mensaje).
+    """
+    if espera_seg is None:
+        espera_seg = ESPERA_COLA_SEG
+    try:
+        winspool = _cargar_winspool()
 
         hPrinter = wintypes.HANDLE()
         if not winspool.OpenPrinterW(nombre_destino, ctypes.byref(hPrinter), None):
@@ -756,6 +951,19 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
             return False, "No se pudo abrir la impresora '{}'. Verifique que esté instalada y encendida. (Error {})".format(nombre_destino, cod_err)
 
         try:
+            # 1. Revisión previa: impresora sin conexión/pausada o trabajos atorados
+            estado = _leer_estado_impresora(winspool, hPrinter)
+            if estado:
+                problema = describir_estado_impresora(estado[0], estado[1])
+                if problema and (estado[1] & PRINTER_ATTRIBUTE_WORK_OFFLINE or estado[0] & PRINTER_STATUS_PAUSED):
+                    return False, problema
+            atorados = [t for t in _listar_trabajos(winspool, hPrinter) if t[2] & JOB_STATUS_FALLA]
+            if atorados:
+                return False, (
+                    "Hay {} trabajo(s) atorado(s) en la cola de Windows (ej. '{}') que bloquean la impresora.\n\n{}"
+                ).format(len(atorados), atorados[0][1], AYUDA_LED_ROJO)
+
+            # 2. Envío del trabajo RAW
             doc_info = DOC_INFO_1W()
             doc_info.pDocName = doc_name
             doc_info.pOutputFile = None
@@ -766,33 +974,94 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
                 cod_err = ctypes.get_last_error()
                 return False, "No se pudo iniciar el trabajo de impresión en '{}'. (Error {})".format(nombre_destino, cod_err)
 
+            escrito_ok = False
             try:
                 if not winspool.StartPagePrinter(hPrinter):
                     cod_err = ctypes.get_last_error()
                     return False, "Error al iniciar página de impresión. (Error {})".format(cod_err)
-
                 try:
                     bytes_escritos = wintypes.DWORD(0)
                     buffer = ctypes.create_string_buffer(datos_bytes, len(datos_bytes))
-                    tamano = wintypes.DWORD(len(datos_bytes))
-                    exito = winspool.WritePrinter(hPrinter, buffer, tamano, ctypes.byref(bytes_escritos))
+                    exito = winspool.WritePrinter(hPrinter, buffer, len(datos_bytes), ctypes.byref(bytes_escritos))
                     if not exito:
                         cod_err = ctypes.get_last_error()
                         return False, "Error al enviar los datos a la impresora. (Error {})".format(cod_err)
+                    escrito_ok = True
                 finally:
                     winspool.EndPagePrinter(hPrinter)
             finally:
                 winspool.EndDocPrinter(hPrinter)
+                if not escrito_ok:
+                    try:
+                        winspool.SetJobW(hPrinter, job_id, 0, None, JOB_CONTROL_DELETE)
+                    except Exception:
+                        pass
+
+            # 3. Verificar que el trabajo salga realmente de la cola
+            reloj = time.monotonic if hasattr(time, "monotonic") else time.time
+            limite = reloj() + espera_seg
+            while True:
+                st_job = _leer_estado_trabajo(winspool, hPrinter, job_id)
+                if st_job is None or (st_job & JOB_STATUS_TERMINADO):
+                    return True, "Impresión enviada correctamente."
+
+                problema = _describir_estado_trabajo(st_job)
+                if not problema:
+                    est = _leer_estado_impresora(winspool, hPrinter)
+                    if est:
+                        problema = describir_estado_impresora(est[0], est[1])
+                if problema:
+                    return False, "{}\n\n{}".format(problema, AYUDA_LED_ROJO)
+
+                if reloj() >= limite:
+                    return False, (
+                        "El trabajo '{}' sigue en la cola de Windows y la impresora no lo ha recibido.\n\n{}"
+                    ).format(doc_name, AYUDA_LED_ROJO)
+                time.sleep(0.25)
         finally:
             if hPrinter.value:
                 winspool.ClosePrinter(hPrinter)
-
-        return True, "Impresión enviada correctamente."
     except Exception as e:
         return False, "Ocurrió una excepción al imprimir: {}".format(str(e))
 
 
-def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=10.0):
+def limpiar_cola_impresion(nombre_impresora=None):
+    """
+    Elimina los trabajos pendientes/atorados en la cola de Windows de la impresora.
+    Útil cuando la impresora se quedó con el LED rojo y todo lo demás quedó bloqueado.
+    """
+    impresora = resolver_nombre_impresora(nombre_impresora)
+    if not impresora:
+        return False, "No hay impresora seleccionada ni predeterminada en Windows."
+    if os.name != 'nt' or not ctypes:
+        return True, "Cola de impresión limpiada (simulación en entorno no-Windows)."
+    if _es_puerto_directo(impresora) or impresora.startswith("\\\\"):
+        return True, "La impresora '{}' no usa cola de Windows; no hay nada que limpiar.".format(impresora)
+
+    try:
+        winspool = _cargar_winspool()
+        hPrinter = wintypes.HANDLE()
+        if not winspool.OpenPrinterW(impresora, ctypes.byref(hPrinter), None):
+            return False, "No se pudo abrir la impresora '{}'. (Error {})".format(impresora, ctypes.get_last_error())
+        try:
+            trabajos = _listar_trabajos(winspool, hPrinter)
+            borrados = 0
+            for job_id, _doc, _st in trabajos:
+                if winspool.SetJobW(hPrinter, job_id, 0, None, JOB_CONTROL_DELETE):
+                    borrados += 1
+            if not trabajos:
+                return True, "La cola de impresión ya estaba vacía."
+            if borrados < len(trabajos):
+                return False, ("Se eliminaron {} de {} trabajos. Los demás pertenecen a otro usuario; "
+                               "bórrelos desde Impresoras y faxes.").format(borrados, len(trabajos))
+            return True, "Se eliminaron {} trabajo(s) atorado(s) de la cola de impresión.".format(borrados)
+        finally:
+            winspool.ClosePrinter(hPrinter)
+    except Exception as e:
+        return False, "Error al limpiar la cola de impresión: {}".format(str(e))
+
+
+def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=20.0):
     """
     Ejecuta una operación de hardware (impresión/cajón) en un hilo secundario
     para no congelar la interfaz Tkinter, con tiempo máximo de espera.

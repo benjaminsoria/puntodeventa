@@ -93,6 +93,10 @@ class FrameConfiguracion(tk.Frame):
                                       command=self.probar_cajon)
         self.btn_test_caj.pack(fill=tk.X, pady=2)
 
+        self.btn_limpiar_cola = tk.Button(f_pruebas, text="Limpiar Cola de Impresión", font=("Arial", 9), bg="#E2E8F0", pady=3,
+                                          command=self.limpiar_cola)
+        self.btn_limpiar_cola.pack(fill=tk.X, pady=2)
+
         # Opciones automáticas al cobrar
         tk.Label(frame_centro, text="Al confirmar una venta:", font=("Arial", 9, "bold"), bg="#F7FAFC").pack(anchor="w", pady=(4, 2))
         self.var_imp_auto = tk.BooleanVar(value=True)
@@ -104,7 +108,7 @@ class FrameConfiguracion(tk.Frame):
         chk_caj_auto.pack(anchor="w")
 
         self.var_corte_papel = tk.BooleanVar(value=True)
-        chk_corte = tk.Checkbutton(frame_centro, text="Cortar papel automáticamente", variable=self.var_corte_papel, font=("Arial", 9), bg="#F7FAFC")
+        chk_corte = tk.Checkbutton(frame_centro, text="Cortar papel automáticamente\n(desactivar si no tiene cortador, ej. TM-U220D)", justify="left", variable=self.var_corte_papel, font=("Arial", 9), bg="#F7FAFC")
         chk_corte.pack(anchor="w", pady=(0, 8))
 
         # Ancho de papel
@@ -238,6 +242,7 @@ class FrameConfiguracion(tk.Frame):
         try:
             self.btn_test_imp.config(state=estado)
             self.btn_test_caj.config(state=estado)
+            self.btn_limpiar_cola.config(state=estado)
         except Exception:
             pass
 
@@ -317,6 +322,32 @@ class FrameConfiguracion(tk.Frame):
 
         ticket.ejecutar_en_segundo_plano(
             lambda: ticket.probar_cajon(imp_sel),
+            widget=self,
+            callback=_al_terminar
+        )
+
+    def limpiar_cola(self):
+        if self._probando_hw:
+            return
+        self._probando_hw = True
+        self._fijar_estado_pruebas(False)
+
+        imp_sel = self.var_impresora.get().strip()
+        if "(predeterminada" in imp_sel.lower():
+            imp_sel = ""
+
+        win_raiz = self.winfo_toplevel()
+
+        def _al_terminar(exito, msg):
+            self._probando_hw = False
+            self._fijar_estado_pruebas(True)
+            if exito:
+                messagebox.showinfo("Cola de Impresión", msg, parent=win_raiz)
+            else:
+                messagebox.showerror("Cola de Impresión", msg, parent=win_raiz)
+
+        ticket.ejecutar_en_segundo_plano(
+            lambda: ticket.limpiar_cola_impresion(imp_sel),
             widget=self,
             callback=_al_terminar
         )
