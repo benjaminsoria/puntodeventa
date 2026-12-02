@@ -14,6 +14,7 @@ except ImportError:
 import os
 import database
 import ticket
+import seguridad
 
 class DialogoMovimientoCaja(object):
     """Ventana para registrar una entrada o salida de dinero de la caja."""
@@ -401,6 +402,11 @@ class FrameCaja(tk.Frame):
             self.btn_abrir_turno.pack(fill=tk.X, pady=10)
 
     def abrir_turno_dialogo(self):
+        if database.obtener_turno_actual():
+            self.recargar()
+            return
+        if not seguridad.solicitar_autorizacion(self, "ABRIR CAJA (nuevo turno)"):
+            return
         win_abrir = tk.Toplevel(self)
         win_abrir.title("Apertura de Caja")
         win_abrir.geometry("420x240")
@@ -468,6 +474,8 @@ class FrameCaja(tk.Frame):
     def iniciar_corte(self):
         turno = database.obtener_turno_actual()
         if not turno:
+            return
+        if not seguridad.solicitar_autorizacion(self, "CERRAR CAJA (corte de turno #{})".format(turno['id'])):
             return
         resumen = database.calcular_resumen_caja(turno['id'])
         DialogoCorteCaja(self, turno['id'], resumen, self.al_terminar_corte)

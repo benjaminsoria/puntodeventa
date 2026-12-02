@@ -18,6 +18,7 @@ import os
 import datetime
 import database
 import ticket
+import seguridad
 
 class FrameConfiguracion(tk.Frame):
     """Pantalla de datos de la tienda, impresora/cajón y copias de seguridad."""
@@ -159,6 +160,10 @@ class FrameConfiguracion(tk.Frame):
         btn_restaurar = tk.Button(frame_der, text="Restaurar Base de Datos", font=("Arial", 9, "bold"), bg="#FED7D7", fg="#9B2C2C", pady=5,
                                   command=self.restaurar_copia)
         btn_restaurar.pack(fill=tk.X)
+
+        btn_password = tk.Button(frame_der, text="Contraseña de Administrador", font=("Arial", 9, "bold"), bg="#2D3748", fg="white", pady=5,
+                                 command=lambda: seguridad.cambiar_password_dialogo(self))
+        btn_password.pack(fill=tk.X, pady=(6, 0))
 
     def refrescar_lista_impresoras(self):
         """Detecta las impresoras instaladas en Windows y llena el combobox."""

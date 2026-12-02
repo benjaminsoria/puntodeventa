@@ -170,6 +170,22 @@ En la pestaña **[F5] AJUSTES / USB** encontrará la sección central **Impresor
 
 ---
 
+## 7. Contraseña de Administrador 🔒
+Solo el administrador puede realizar estas acciones; el sistema pedirá su contraseña:
+- **Abrir caja** (iniciar un nuevo turno).
+- **Cerrar caja** (hacer el corte del turno).
+- **Cancelar una venta** desde el Historial (F4).
+
+**Primera vez:** la primera vez que se intente una de estas acciones, el sistema pedirá **crear** la contraseña (escribirla dos veces, mínimo 4 caracteres).
+
+**Cambiarla:** en **Ajustes / USB (F5)** presione el botón **"Contraseña de Administrador"**, escriba la contraseña actual y la nueva.
+
+**¿Se olvidó la contraseña?** Cierre el programa y borre el archivo `admin.dat` de la carpeta `C:\puntodeventa`. Al volver a abrir caja, el sistema pedirá crear una contraseña nueva. *(Ninguna venta ni producto se pierde: la contraseña no se guarda en la base de datos.)*
+
+> Se permiten 3 intentos por operación. La contraseña se guarda cifrada, nunca en texto legible.
+
+---
+
 ## ⌨️ Resumen de Teclas Rápidas
 | Tecla | Acción |
 |---|---|

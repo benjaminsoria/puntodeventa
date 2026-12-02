@@ -14,6 +14,7 @@ except ImportError:
 import datetime
 import database
 import ticket
+import seguridad
 
 class FrameReportes(tk.Frame):
     """Pantalla de historial de ventas y reportes."""
@@ -202,7 +203,9 @@ class FrameReportes(tk.Frame):
         if messagebox.askyesno("Confirmar Cancelación",
                                "¿Está seguro de cancelar el ticket {} por ${}?\n\nLos dulces de esta venta serán devueltos automáticamente al inventario.".format(valores[0], valores[2]),
                                parent=self):
-            exito, msg = database.cancelar_venta(id_venta, "Cancelación por usuario")
+            if not seguridad.solicitar_autorizacion(self, "CANCELAR el ticket {}".format(valores[0])):
+                return
+            exito, msg = database.cancelar_venta(id_venta, "Cancelación autorizada por administrador")
             if exito:
                 messagebox.showinfo("Venta Cancelada", "La venta ha sido cancelada y los productos regresaron al stock.", parent=self)
                 self.cargar_ventas()
