@@ -90,13 +90,21 @@ Desde tu computadora de desarrollo, copia a una carpeta en tu memoria USB (por e
 4. **Si tu impresora se conecta por cable USB**:
    - Selecciona en la lista el **nombre exacto de tu impresora en Windows** (por ejemplo `POS-58`, `POS-80`, `EPSON TM-...`, o `(Predeterminada de Windows)` si ya está marcada como predeterminada en Windows).
    - **No dejes seleccionado `LPT1`** (ese puerto es solo para cable paralelo LPT antiguo; por eso aparecía el error `[Errno 22]`).
-5. **Si tu impresora NO tiene cortador automático de papel** (corte manual con sierra):
-   - Desmarca la casilla **"Cortar papel automáticamente"** para evitar que la impresora encienda el LED de error.
-6. Haz clic en **"Guardar Cambios de Impresora"**.
-7. Prueba primero con **"Probar Impresión de Ticket"** y luego con **"Probar Abrir Cajón"**.
+5. Haz clic en **"Guardar Cambios de Impresora"**.
+6. Prueba primero con **"Probar Impresión de Ticket"** y luego con **"Probar Abrir Cajón"**.
+
+> El sistema **ya no envía la orden de corte automático** de papel (la impresora se corta a mano con la sierra). Esa orden era la que dejaba la impresora con el LED rojo, por eso se quitó la casilla "Cortar papel automáticamente".
 
 #### Paso 6: Qué revisar si llega a ocurrir algún fallo inesperado
 Si alguna vez el sistema muestra un error o falla al abrir, revisa el archivo **`pos_errores.log`** que se genera automáticamente dentro de `C:\puntodeventa\`; ahí quedará guardado el detalle exacto con fecha y hora.
+
+**Errores de la impresora de tickets:** cada vez que falla una impresión se guarda el detalle en **`impresora_errores.log`** (en la misma carpeta). Para abrirlo: **`F5` → "Ver Registro de Errores de Impresión"**. Cada entrada trae:
+- Fecha y hora, el ticket (folio) y la impresora usada.
+- El mensaje que vio el cajero.
+- El estado que reportaba Windows de la impresora (ERROR, SIN_PAPEL, FUERA_DE_LINEA, TAPA_ABIERTA, etc.) y los trabajos que había en la cola.
+- Cómo fue cambiando el estado del ticket segundo a segundo mientras se imprimía.
+
+También se registran como **AVISO** los tickets que sí salieron pero en los que Windows marcó un error momentáneo, y como **LIMPIEZA** cada uso del botón "Limpiar Cola de Impresión". Si vuelve a fallar, copia ese archivo y compártelo para revisar el error exacto.
 
 ---
 

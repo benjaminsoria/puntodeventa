@@ -98,6 +98,10 @@ class FrameConfiguracion(tk.Frame):
                                           command=self.limpiar_cola)
         self.btn_limpiar_cola.pack(fill=tk.X, pady=2)
 
+        self.btn_ver_log = tk.Button(f_pruebas, text="Ver Registro de Errores de Impresión", font=("Arial", 9), bg="#E2E8F0", pady=3,
+                                     command=self.ver_registro_impresion)
+        self.btn_ver_log.pack(fill=tk.X, pady=2)
+
         # Opciones automáticas al cobrar
         tk.Label(frame_centro, text="Al confirmar una venta:", font=("Arial", 9, "bold"), bg="#F7FAFC").pack(anchor="w", pady=(4, 2))
         self.var_imp_auto = tk.BooleanVar(value=True)
@@ -106,11 +110,7 @@ class FrameConfiguracion(tk.Frame):
 
         self.var_cajon_auto = tk.BooleanVar(value=True)
         chk_caj_auto = tk.Checkbutton(frame_centro, text="Abrir cajón de dinero automáticamente", variable=self.var_cajon_auto, font=("Arial", 9), bg="#F7FAFC")
-        chk_caj_auto.pack(anchor="w")
-
-        self.var_corte_papel = tk.BooleanVar(value=True)
-        chk_corte = tk.Checkbutton(frame_centro, text="Cortar papel automáticamente\n(desactivar si no tiene cortador, ej. TM-U220D)", justify="left", variable=self.var_corte_papel, font=("Arial", 9), bg="#F7FAFC")
-        chk_corte.pack(anchor="w", pady=(0, 8))
+        chk_caj_auto.pack(anchor="w", pady=(0, 8))
 
         # Ancho de papel
         tk.Label(frame_centro, text="Ancho de Papel:", font=("Arial", 9, "bold"), bg="#F7FAFC").pack(anchor="w", pady=(2, 2))
@@ -203,7 +203,6 @@ class FrameConfiguracion(tk.Frame):
 
         self.var_imp_auto.set(_a_bool('imprimir_automatico', True))
         self.var_cajon_auto.set(_a_bool('abrir_cajon_automatico', True))
-        self.var_corte_papel.set(_a_bool('cortar_papel', True))
         ancho_val = ticket.resolver_ancho_ticket(cfg.get('ancho_ticket', 40))
         self.var_ancho.set(str(ancho_val))
 
@@ -228,7 +227,6 @@ class FrameConfiguracion(tk.Frame):
 
         imp_auto = 1 if self.var_imp_auto.get() else 0
         cajon_auto = 1 if self.var_cajon_auto.get() else 0
-        corte_auto = 1 if self.var_corte_papel.get() else 0
 
         database.guardar_configuracion(
             nom, tel, direccion, msg,
@@ -236,7 +234,7 @@ class FrameConfiguracion(tk.Frame):
             impresora=imp_sel,
             imprimir_automatico=imp_auto,
             abrir_cajon_automatico=cajon_auto,
-            cortar_papel=corte_auto
+            cortar_papel=0
         )
 
         messagebox.showinfo("Guardado", "Los cambios han sido guardados correctamente.", parent=self)
@@ -266,7 +264,6 @@ class FrameConfiguracion(tk.Frame):
         except (ValueError, TypeError):
             ancho = 40
 
-        cortar = bool(self.var_corte_papel.get())
         win_raiz = self.winfo_toplevel()
 
         def _al_terminar(exito, msg):
@@ -289,7 +286,7 @@ class FrameConfiguracion(tk.Frame):
                 )
 
         ticket.ejecutar_en_segundo_plano(
-            lambda: ticket.probar_impresion(imp_sel, ancho, cortar=cortar),
+            lambda: ticket.probar_impresion(imp_sel, ancho),
             widget=self,
             callback=_al_terminar
         )
@@ -330,6 +327,23 @@ class FrameConfiguracion(tk.Frame):
             widget=self,
             callback=_al_terminar
         )
+
+    def ver_registro_impresion(self):
+        """Abre el archivo impresora_errores.log con el Bloc de notas."""
+        ruta = ticket.ARCHIVO_LOG_IMPRESION
+        if not os.path.exists(ruta):
+            messagebox.showinfo("Registro de Impresión",
+                                "Todavía no se ha registrado ningún error de impresión.\n\n"
+                                "Archivo: {}".format(ruta), parent=self)
+            return
+        try:
+            if os.name == 'nt':
+                os.startfile(ruta)
+            else:
+                messagebox.showinfo("Registro de Impresión", "Archivo: {}".format(ruta), parent=self)
+        except Exception as e:
+            messagebox.showerror("Registro de Impresión",
+                                 "No se pudo abrir el archivo:\n{}\n\n{}".format(ruta, e), parent=self)
 
     def limpiar_cola(self):
         if self._probando_hw:

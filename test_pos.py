@@ -4,8 +4,13 @@ Pruebas automáticas para verificar la lógica de negocio, base de datos y corte
 """
 
 import os
+import tempfile
 import unittest
 import database
+import ticket as modulo_ticket
+
+# Las pruebas no deben escribir en el registro real de la tienda
+modulo_ticket.ARCHIVO_LOG_IMPRESION = os.path.join(tempfile.gettempdir(), "pos_test_impresora_errores.log")
 
 class TestPuntoDeVenta(unittest.TestCase):
 
@@ -178,17 +183,17 @@ class TestPuntoDeVenta(unittest.TestCase):
             ]
         }
 
-        # Con cajón y corte
-        bytes_con_cajon = ticket.generar_bytes_ticket(datos_venta, cfg, abrir_cajon=True, cortar=True)
+        # Con cajón; nunca se envía el comando de corte automático (GS V)
+        bytes_con_cajon = ticket.generar_bytes_ticket(datos_venta, cfg, abrir_cajon=True)
         self.assertIn(ticket.CMD_INIT, bytes_con_cajon)
         self.assertIn(ticket.CMD_ABRIR_CAJON, bytes_con_cajon)
-        self.assertIn(ticket.CMD_CORTE_PAPEL, bytes_con_cajon)
+        self.assertNotIn(b"\x1d\x56", bytes_con_cajon)
         self.assertIn(b"TOTAL A PAGAR", bytes_con_cajon)
 
         # Sin cajón
-        bytes_sin_cajon = ticket.generar_bytes_ticket(datos_venta, cfg, abrir_cajon=False, cortar=False)
+        bytes_sin_cajon = ticket.generar_bytes_ticket(datos_venta, cfg, abrir_cajon=False)
         self.assertNotIn(ticket.CMD_ABRIR_CAJON, bytes_sin_cajon)
-        self.assertNotIn(ticket.CMD_CORTE_PAPEL, bytes_sin_cajon)
+        self.assertNotIn(b"\x1d\x56", bytes_sin_cajon)
 
         # 3. Probar envío de apertura de cajón
         ok_cajon, msg_cajon = ticket.abrir_cajon("POS-58")
@@ -477,10 +482,10 @@ class TestPuntoDeVenta(unittest.TestCase):
             'cambio': 10.0,
             'articulos': [{'nombre': 'Mazapan', 'cantidad': 1, 'precio': 10.0, 'subtotal': 10.0}]
         }
-        bytes_t = ticket.generar_bytes_ticket(datos_v, {'ancho_ticket': 40}, abrir_cajon=True, cortar=True)
+        bytes_t = ticket.generar_bytes_ticket(datos_v, {'ancho_ticket': 40}, abrir_cajon=True)
         self.assertTrue(bytes_t.endswith(ticket.CMD_ABRIR_CAJON))
 
-        # 4. probar_impresion respeta cortar=False para impresoras sin cuchilla
+        # 4. probar_impresion y corte de caja nunca envían corte automático (GS V)
         captura = []
         original_enviar = ticket.enviar_raw_a_impresora
         try:
@@ -489,13 +494,13 @@ class TestPuntoDeVenta(unittest.TestCase):
                 return True, "OK"
 
             ticket.enviar_raw_a_impresora = fake_enviar
-            ok_sin_corte, _ = ticket.probar_impresion("POS-58", 32, cortar=False)
-            self.assertTrue(ok_sin_corte)
-            self.assertNotIn(ticket.CMD_CORTE_PAPEL, captura[-1][1])
+            ok_prueba, _ = ticket.probar_impresion("POS-58", 32)
+            self.assertTrue(ok_prueba)
+            self.assertNotIn(b"\x1d\x56", captura[-1][1])
 
-            ok_con_corte, _ = ticket.probar_impresion("POS-58", 32, cortar=True)
-            self.assertTrue(ok_con_corte)
-            self.assertIn(ticket.CMD_CORTE_PAPEL, captura[-1][1])
+            ok_corte, _ = ticket.imprimir_corte({'id_turno': 1}, [], {'impresora': 'POS-58', 'ancho_ticket': 32})
+            self.assertTrue(ok_corte)
+            self.assertNotIn(b"\x1d\x56", captura[-1][1])
         finally:
             ticket.enviar_raw_a_impresora = original_enviar
 
@@ -508,9 +513,72 @@ class TestPuntoDeVenta(unittest.TestCase):
         self.assertFalse(ok_to)
         self.assertIn("Tiempo de espera", msg_to)
 
-        # 6. Manejo seguro de banderas nulas en configuración
-        self.assertTrue(ticket._bool_cfg({'cortar_papel': None}, 'cortar_papel', True))
-        self.assertFalse(ticket._bool_cfg({'cortar_papel': 0}, 'cortar_papel', True))
+    def test_estado_cola_sin_falsas_alarmas(self):
+        """El 'Error' pasajero de Windows mientras la impresora imprime NO debe reportarse."""
+        import datetime
+        import ticket
+        # Error genérico (impresora ocupada / búfer lleno) -> no es problema
+        self.assertIsNone(ticket.problema_fisico(
+            ticket.JOB_STATUS_ERROR | ticket.JOB_STATUS_USER_INTERVENTION | ticket.JOB_STATUS_BLOCKED_DEVQ,
+            ticket.PRINTER_STATUS_ERROR))
+        # Problemas físicos claros -> sí se reportan
+        self.assertIn("papel", ticket.problema_fisico(ticket.JOB_STATUS_PAPEROUT))
+        self.assertIn("tapa", ticket.problema_fisico(0, ticket.PRINTER_STATUS_DOOR_OPEN))
+        self.assertIn("apagada", ticket.problema_fisico(ticket.JOB_STATUS_OFFLINE))
+
+        # Antigüedad de trabajos (SYSTEMTIME en UTC)
+        hace = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=90)
+        st = [hace.year, hace.month, 0, hace.day, hace.hour, hace.minute, hace.second, 0]
+        edad = ticket._edad_trabajo_seg(st)
+        self.assertTrue(88 < edad < 95)
+        self.assertIsNone(ticket._edad_trabajo_seg([0] * 8))
+
+        # Solo los trabajos viejos cuentan como atorados
+        trabajos = [
+            (1, "Ticket T-1", ticket.JOB_STATUS_ERROR, 90.0),
+            (2, "Ticket T-2", ticket.JOB_STATUS_ERROR, 3.0),
+            (3, "Ticket T-3", 0, None),
+        ]
+        self.assertEqual([t[0] for t in ticket.trabajos_atorados(trabajos)], [1])
+
+    def test_registro_de_errores_impresion(self):
+        """Las fallas de impresión quedan guardadas con su detalle en el log."""
+        import ticket
+        ruta = ticket.ARCHIVO_LOG_IMPRESION
+        if os.path.exists(ruta):
+            os.remove(ruta)
+
+        # Falla real: sin impresora configurada -> se registra como ERROR
+        ok, msg = ticket.enviar_raw_a_impresora("", b"hola", doc_name="Ticket T-77777")
+        self.assertFalse(ok)
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertIn("ERROR", contenido)
+        self.assertIn("Ticket T-77777", contenido)
+        self.assertIn(msg, contenido)
+
+        # Éxito sin avisos -> no se agrega nada
+        tam = os.path.getsize(ruta)
+        ok, _ = ticket.enviar_raw_a_impresora("POS-58", b"hola", doc_name="Ticket T-77778")
+        self.assertTrue(ok)
+        self.assertEqual(os.path.getsize(ruta), tam)
+
+        # Decodificación legible de los bits de Windows
+        self.assertIn("ERROR", ticket._bits_a_texto(ticket.JOB_STATUS_ERROR | 0x10, ticket._NOMBRES_JOB))
+        self.assertIn("IMPRIMIENDO", ticket._bits_a_texto(ticket.JOB_STATUS_ERROR | 0x10, ticket._NOMBRES_JOB))
+        self.assertIn("vacía", ticket._texto_trabajos([])[0])
+
+        # Rotación al superar el tamaño máximo
+        original = ticket.TAMANO_MAX_LOG
+        try:
+            ticket.TAMANO_MAX_LOG = 10
+            ticket.registrar_evento_impresion("ERROR", "Prueba rotación", "POS-58", "x")
+            self.assertTrue(os.path.exists(ruta + ".1"))
+        finally:
+            ticket.TAMANO_MAX_LOG = original
+            for r in (ruta, ruta + ".1"):
+                if os.path.exists(r):
+                    os.remove(r)
 
 if __name__ == '__main__':
     unittest.main()

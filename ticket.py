@@ -29,9 +29,9 @@ except ImportError:
 # Constantes ESC/POS para Ticketera y Cajón de Dinero
 CMD_INIT = b"\x1b\x40"                             # Inicializar impresora (ESC @)
 CMD_SELECCIONAR_CP850 = b"\x1b\x74\x02"            # Tabla de caracteres CP850 (Multilingual)
-CMD_CORTE_PAPEL = b"\x1d\x56\x00"                  # Corte total de papel (GS V 0)
-CMD_CORTE_PARCIAL = b"\x1d\x56\x01"                # Corte parcial de papel (GS V 1)
-CMD_AVANCE_LINEAS = b"\n\n\n\n\n"                  # Espacio para que el ticket salga del cortador
+CMD_AVANCE_LINEAS = b"\n\n\n\n\n"                  # Espacio para arrancar el ticket en la barra de corte manual
+# Nota: el corte automático (GS V) se eliminó: la impresora no tiene cortador y ese
+# comando la dejaba en error (LED rojo).
 
 # Secuencia estándar para apertura de cajón monedero por puerto RJ11 (DK):
 # Un solo pulso de 50ms al Pin 2 (evita sobrecarga de 24V y errores en impresoras térmicas).
@@ -695,7 +695,24 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
     2. Puertos directos de hardware (LPT1, LPT2, COM1, COM2, COM3, COM4, PRN).
     3. Rutas de red compartidas (\\\\localhost\\Ticketera).
     4. Simulación en entornos de prueba / no-Windows.
+    Cualquier falla (y cualquier aviso de la cola) se guarda en impresora_errores.log.
     """
+    diag = {"lineas": [], "aviso": False}
+    try:
+        ok, msg = _enviar_raw(nombre_impresora, datos_bytes, doc_name, diag)
+    except Exception as e:
+        import traceback
+        diag["lineas"].append(traceback.format_exc())
+        ok, msg = False, "Error inesperado al imprimir: {}".format(str(e))
+
+    if not ok:
+        registrar_evento_impresion("ERROR", doc_name, nombre_impresora, msg, diag["lineas"], len(datos_bytes or b""))
+    elif diag["aviso"]:
+        registrar_evento_impresion("AVISO", doc_name, nombre_impresora, msg, diag["lineas"], len(datos_bytes or b""))
+    return ok, msg
+
+
+def _enviar_raw(nombre_impresora, datos_bytes, doc_name, diag):
     if not datos_bytes:
         return False, "No hay datos para enviar a la impresora."
 
@@ -710,6 +727,7 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
 
     # Caso 2: Puertos directos de Windows (LPT1, COM1, PRN) vía Win32 CreateFileW
     if _es_puerto_directo(nombre_destino):
+        diag["lineas"].append("Tipo de conexión: puerto directo {}".format(_normalizar_puerto_directo(nombre_destino)))
         try:
             return _enviar_a_puerto_directo_windows(nombre_destino, datos_bytes)
         except Exception as e:
@@ -717,6 +735,7 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
 
     # Caso 3: Impresora de red compartida UNC (\\127.0.0.1\Impresora o \\Equipo\POS)
     if nombre_destino.startswith(r"\\"):
+        diag["lineas"].append("Tipo de conexión: impresora compartida (UNC)")
         try:
             with open(nombre_destino, "wb", buffering=0) as f:
                 f.write(datos_bytes)
@@ -725,7 +744,49 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
             return False, "Error al enviar a impresora compartida {}: {}".format(nombre_destino, str(e))
 
     # Caso 4: Spooler de Windows mediante winspool.drv (Windows XP SP3 a Windows 11)
-    return _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name)
+    diag["lineas"].append("Tipo de conexión: cola de Windows (spooler)")
+    return _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, diag=diag)
+
+
+# ----------------------------------------------------------
+# Registro de errores de impresión (impresora_errores.log)
+# ----------------------------------------------------------
+ARCHIVO_LOG_IMPRESION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "impresora_errores.log")
+TAMANO_MAX_LOG = 512 * 1024   # Al pasar de 512 KB se renombra a .log.1 y se empieza uno nuevo
+_candado_log = threading.Lock()
+
+
+def registrar_evento_impresion(nivel, operacion, impresora, mensaje, detalle=None, num_bytes=None):
+    """
+    Agrega una entrada al archivo impresora_errores.log con fecha, impresora, mensaje
+    y el detalle técnico (estados de Windows, trabajos en cola, etc.). Nunca lanza excepciones.
+    """
+    try:
+        lineas = [
+            "=" * 70,
+            "{} | {} | {}".format(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), nivel, operacion),
+            "Impresora: {}".format(impresora if impresora else "(predeterminada / no configurada)"),
+        ]
+        if num_bytes is not None:
+            lineas.append("Bytes a enviar: {}".format(num_bytes))
+        lineas.append("Mensaje: {}".format(str(mensaje).replace("\n\n", " | ").replace("\n", " ")))
+        for d in (detalle or []):
+            lineas.append("  " + str(d).rstrip())
+        texto = "\n".join(lineas) + "\n"
+
+        with _candado_log:
+            try:
+                if os.path.exists(ARCHIVO_LOG_IMPRESION) and os.path.getsize(ARCHIVO_LOG_IMPRESION) > TAMANO_MAX_LOG:
+                    respaldo = ARCHIVO_LOG_IMPRESION + ".1"
+                    if os.path.exists(respaldo):
+                        os.remove(respaldo)
+                    os.rename(ARCHIVO_LOG_IMPRESION, respaldo)
+            except Exception:
+                pass
+            with open(ARCHIVO_LOG_IMPRESION, "a", encoding="utf-8") as f:
+                f.write(texto)
+    except Exception:
+        pass
 
 
 # ----------------------------------------------------------
@@ -746,8 +807,6 @@ JOB_STATUS_DELETED = 0x00000100
 JOB_STATUS_BLOCKED_DEVQ = 0x00000200
 JOB_STATUS_USER_INTERVENTION = 0x00000400
 JOB_STATUS_COMPLETE = 0x00001000
-JOB_STATUS_FALLA = (JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT |
-                    JOB_STATUS_BLOCKED_DEVQ | JOB_STATUS_USER_INTERVENTION)
 JOB_STATUS_TERMINADO = JOB_STATUS_PRINTED | JOB_STATUS_COMPLETE | JOB_STATUS_DELETED | JOB_STATUS_DELETING
 
 # Bits de PRINTER_INFO_2.Status
@@ -764,15 +823,28 @@ PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400
 
 JOB_CONTROL_DELETE = 5
 
-# Tiempo máximo que se espera a que el trabajo salga de la cola de Windows.
-# Con el búfer estándar de 4 KB de la TM-U220 un ticket sale de la cola en ~1 s.
-ESPERA_COLA_SEG = 8.0
+# Tiempo que se vigila el trabajo después de enviarlo. Sirve SOLO para detectar
+# problemas físicos claros (sin papel, tapa abierta, apagada). Si al terminar este
+# tiempo el ticket sigue en la cola sin un problema claro, se considera enviado:
+# las impresoras de matriz (TM-U220) son lentas y Windows reporta "Error" de forma
+# pasajera mientras su búfer está lleno, aunque el ticket termine imprimiéndose.
+ESPERA_COLA_SEG = 12.0
+
+# Un problema físico debe mantenerse este tiempo seguido para reportarse (evita
+# falsas alarmas por parpadeos del estado del puerto USB).
+PERSISTENCIA_FALLA_SEG = 4.0
+
+# Un trabajo que lleva más de este tiempo en la cola está realmente atorado.
+ANTIGUEDAD_ATORADO_SEG = 45.0
+
+# Recuperación de error en tiempo real (DLE ENQ 2: limpia búfer y reanuda; EPSON y
+# compatibles) seguido de inicialización. Las impresoras que no lo soportan lo ignoran.
+CMD_RECUPERAR_ERROR = b"\x10\x05\x02" + CMD_INIT
 
 AYUDA_LED_ROJO = (
     "Revise la impresora: si tiene el LED rojo (ERROR) encendido verifique que la tapa "
     "esté bien cerrada, que haya papel y que la cinta esté bien colocada. "
-    "Si su impresora NO tiene cortador (ej. EPSON TM-U220D / TM-U220PD), desactive "
-    "'Cortar papel automáticamente' en [F5] Ajustes. Después apague y encienda la impresora "
+    "Después apague y encienda la impresora "
     "y use 'Limpiar Cola de Impresión' en [F5] Ajustes."
 )
 
@@ -870,8 +942,20 @@ def _leer_estado_impresora(winspool, hPrinter):
         return None
 
 
+def _edad_trabajo_seg(submitted):
+    """Segundos transcurridos desde que se envió el trabajo (SYSTEMTIME en UTC), o None."""
+    try:
+        enviado = datetime.datetime(submitted[0], submitted[1], submitted[3],
+                                    submitted[4], submitted[5], submitted[6],
+                                    submitted[7] * 1000, tzinfo=datetime.timezone.utc)
+        ahora = datetime.datetime.now(datetime.timezone.utc)
+        return max(0.0, (ahora - enviado).total_seconds())
+    except Exception:
+        return None
+
+
 def _listar_trabajos(winspool, hPrinter):
-    """Devuelve lista de (JobId, documento, Status) de la cola de la impresora."""
+    """Devuelve lista de (JobId, documento, Status, edad_seg) de la cola de la impresora."""
     trabajos = []
     try:
         needed = wintypes.DWORD(0)
@@ -883,10 +967,19 @@ def _listar_trabajos(winspool, hPrinter):
         if winspool.EnumJobsW(hPrinter, 0, 255, 1, buf, needed.value, ctypes.byref(needed), ctypes.byref(returned)):
             infos = ctypes.cast(buf, ctypes.POINTER(JOB_INFO_1W))
             for i in range(returned.value):
-                trabajos.append((infos[i].JobId, infos[i].pDocument or "", infos[i].Status))
+                trabajos.append((infos[i].JobId, infos[i].pDocument or "", infos[i].Status,
+                                 _edad_trabajo_seg(list(infos[i].Submitted))))
     except Exception:
         pass
     return trabajos
+
+
+def trabajos_atorados(trabajos, antiguedad_seg=None):
+    """Filtra los trabajos que llevan demasiado tiempo en la cola (realmente atorados)."""
+    if antiguedad_seg is None:
+        antiguedad_seg = ANTIGUEDAD_ATORADO_SEG
+    return [t for t in trabajos
+            if t[3] is not None and t[3] >= antiguedad_seg and not (t[2] & JOB_STATUS_TERMINADO)]
 
 
 def _leer_estado_trabajo(winspool, hPrinter, job_id):
@@ -923,45 +1016,105 @@ def describir_estado_impresora(status, attributes=0):
     return None
 
 
-def _describir_estado_trabajo(status):
-    if status & JOB_STATUS_PAPEROUT:
-        return "La impresora reporta falta de papel."
-    if status & JOB_STATUS_OFFLINE:
+_NOMBRES_JOB = (
+    (JOB_STATUS_PAUSED, "PAUSADO"), (JOB_STATUS_ERROR, "ERROR"), (JOB_STATUS_DELETING, "BORRANDO"),
+    (0x00000008, "ENVIANDO_A_COLA"), (0x00000010, "IMPRIMIENDO"), (JOB_STATUS_OFFLINE, "FUERA_DE_LINEA"),
+    (JOB_STATUS_PAPEROUT, "SIN_PAPEL"), (JOB_STATUS_PRINTED, "IMPRESO"), (JOB_STATUS_DELETED, "BORRADO"),
+    (JOB_STATUS_BLOCKED_DEVQ, "BLOQUEADO"), (JOB_STATUS_USER_INTERVENTION, "REQUIERE_INTERVENCION"),
+    (0x00000800, "REINICIADO"), (JOB_STATUS_COMPLETE, "COMPLETO"),
+)
+_NOMBRES_IMPRESORA = (
+    (PRINTER_STATUS_PAUSED, "PAUSADA"), (PRINTER_STATUS_ERROR, "ERROR"), (0x00000004, "BORRANDO"),
+    (PRINTER_STATUS_PAPER_JAM, "PAPEL_ATORADO"), (PRINTER_STATUS_PAPER_OUT, "SIN_PAPEL"),
+    (PRINTER_STATUS_PAPER_PROBLEM, "PROBLEMA_PAPEL"), (PRINTER_STATUS_OFFLINE, "FUERA_DE_LINEA"),
+    (0x00000200, "OCUPADA"), (0x00000400, "IMPRIMIENDO"), (0x00000800, "BANDEJA_LLENA"),
+    (PRINTER_STATUS_NOT_AVAILABLE, "NO_DISPONIBLE"), (0x00004000, "PROCESANDO"),
+    (0x00040000, "SIN_TONER/CINTA"), (PRINTER_STATUS_USER_INTERVENTION, "REQUIERE_INTERVENCION"),
+    (0x00200000, "SIN_MEMORIA"), (PRINTER_STATUS_DOOR_OPEN, "TAPA_ABIERTA"),
+)
+
+
+def _bits_a_texto(valor, nombres):
+    """Convierte bits de estado de Windows a texto legible, ej. '0x402 (ERROR|IMPRIMIENDO)'."""
+    valor = valor or 0
+    activos = [nom for bit, nom in nombres if valor & bit]
+    return "0x{:X} ({})".format(valor, "|".join(activos) if activos else "OK")
+
+
+def _texto_estado_impresora(estado):
+    if not estado:
+        return "no se pudo leer"
+    txt = "{} | trabajos en cola: {}".format(_bits_a_texto(estado[0], _NOMBRES_IMPRESORA), estado[2])
+    if estado[1] & PRINTER_ATTRIBUTE_WORK_OFFLINE:
+        txt += " | MODO 'USAR SIN CONEXION' ACTIVADO"
+    return txt
+
+
+def _texto_trabajos(trabajos):
+    if not trabajos:
+        return ["Cola de Windows: vacía"]
+    salida = ["Cola de Windows: {} trabajo(s)".format(len(trabajos))]
+    for job_id, doc, st, edad in trabajos:
+        salida.append("  - #{} '{}' estado={} antigüedad={}".format(
+            job_id, doc, _bits_a_texto(st, _NOMBRES_JOB),
+            "{:.0f}s".format(edad) if edad is not None else "?"))
+    return salida
+
+
+def problema_fisico(st_trabajo, st_impresora=0):
+    """
+    Devuelve un mensaje SOLO para problemas físicos claros (sin papel, tapa abierta,
+    apagada/desconectada). El bit genérico de "Error" se ignora porque Windows lo
+    activa de forma pasajera mientras la impresora está ocupada imprimiendo.
+    """
+    st_trabajo = st_trabajo or 0
+    st_impresora = st_impresora or 0
+    if (st_trabajo & JOB_STATUS_PAPEROUT) or (st_impresora & (PRINTER_STATUS_PAPER_OUT | PRINTER_STATUS_PAPER_PROBLEM | PRINTER_STATUS_PAPER_JAM)):
+        return "La impresora reporta falta de papel o papel atorado."
+    if st_impresora & PRINTER_STATUS_DOOR_OPEN:
+        return "La impresora reporta la tapa abierta."
+    if (st_trabajo & JOB_STATUS_OFFLINE) or (st_impresora & (PRINTER_STATUS_OFFLINE | PRINTER_STATUS_NOT_AVAILABLE)):
         return "La impresora está apagada, desconectada o fuera de línea."
-    if status & (JOB_STATUS_ERROR | JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ):
-        return "La impresora está en estado de error (LED rojo) y no aceptó el trabajo."
-    if status & JOB_STATUS_PAUSED:
-        return "El trabajo de impresión quedó en pausa."
     return None
 
 
-def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_seg=None):
+def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_seg=None, verificar=True, diag=None):
     """
-    Envía datos RAW por el spooler de Windows y VERIFICA que el trabajo realmente
-    salga de la cola hacia la impresora. Devuelve (ok, mensaje).
+    Envía datos RAW por el spooler de Windows. Si verificar=True vigila el trabajo
+    unos segundos y solo reporta error ante un problema físico claro y persistente.
+    Devuelve (ok, mensaje).
     """
     if espera_seg is None:
         espera_seg = ESPERA_COLA_SEG
+    if diag is None:
+        diag = {"lineas": [], "aviso": False}
+    log = diag["lineas"].append
     try:
         winspool = _cargar_winspool()
 
         hPrinter = wintypes.HANDLE()
         if not winspool.OpenPrinterW(nombre_destino, ctypes.byref(hPrinter), None):
             cod_err = ctypes.get_last_error()
+            log("OpenPrinterW falló con código Win32 {}".format(cod_err))
             return False, "No se pudo abrir la impresora '{}'. Verifique que esté instalada y encendida. (Error {})".format(nombre_destino, cod_err)
 
         try:
-            # 1. Revisión previa: impresora sin conexión/pausada o trabajos atorados
-            estado = _leer_estado_impresora(winspool, hPrinter)
-            if estado:
-                problema = describir_estado_impresora(estado[0], estado[1])
-                if problema and (estado[1] & PRINTER_ATTRIBUTE_WORK_OFFLINE or estado[0] & PRINTER_STATUS_PAUSED):
-                    return False, problema
-            atorados = [t for t in _listar_trabajos(winspool, hPrinter) if t[2] & JOB_STATUS_FALLA]
-            if atorados:
-                return False, (
-                    "Hay {} trabajo(s) atorado(s) en la cola de Windows (ej. '{}') que bloquean la impresora.\n\n{}"
-                ).format(len(atorados), atorados[0][1], AYUDA_LED_ROJO)
+            # 1. Revisión previa: impresora sin conexión/pausada en Windows o trabajos
+            #    realmente atorados (con mucho tiempo en la cola).
+            if verificar:
+                estado = _leer_estado_impresora(winspool, hPrinter)
+                trabajos_previos = _listar_trabajos(winspool, hPrinter)
+                log("Estado previo de la impresora: {}".format(_texto_estado_impresora(estado)))
+                for linea in _texto_trabajos(trabajos_previos):
+                    log(linea)
+                if estado and (estado[1] & PRINTER_ATTRIBUTE_WORK_OFFLINE or estado[0] & PRINTER_STATUS_PAUSED):
+                    return False, describir_estado_impresora(estado[0], estado[1])
+                atorados = trabajos_atorados(trabajos_previos)
+                if atorados:
+                    return False, (
+                        "Hay {} trabajo(s) atorado(s) desde hace más de {:.0f} segundos en la cola de "
+                        "Windows (ej. '{}'). El ticket nuevo no se envió para no acumularlo.\n\n{}"
+                    ).format(len(atorados), ANTIGUEDAD_ATORADO_SEG, atorados[0][1], AYUDA_LED_ROJO)
 
             # 2. Envío del trabajo RAW
             doc_info = DOC_INFO_1W()
@@ -972,12 +1125,14 @@ def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_se
             job_id = winspool.StartDocPrinterW(hPrinter, 1, ctypes.byref(doc_info))
             if job_id == 0:
                 cod_err = ctypes.get_last_error()
+                log("StartDocPrinterW falló con código Win32 {}".format(cod_err))
                 return False, "No se pudo iniciar el trabajo de impresión en '{}'. (Error {})".format(nombre_destino, cod_err)
 
             escrito_ok = False
             try:
                 if not winspool.StartPagePrinter(hPrinter):
                     cod_err = ctypes.get_last_error()
+                    log("StartPagePrinter falló con código Win32 {}".format(cod_err))
                     return False, "Error al iniciar página de impresión. (Error {})".format(cod_err)
                 try:
                     bytes_escritos = wintypes.DWORD(0)
@@ -985,8 +1140,10 @@ def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_se
                     exito = winspool.WritePrinter(hPrinter, buffer, len(datos_bytes), ctypes.byref(bytes_escritos))
                     if not exito:
                         cod_err = ctypes.get_last_error()
+                        log("WritePrinter falló con código Win32 {} (bytes escritos: {})".format(cod_err, bytes_escritos.value))
                         return False, "Error al enviar los datos a la impresora. (Error {})".format(cod_err)
                     escrito_ok = True
+                    log("Trabajo #{} creado; WritePrinter escribió {} de {} bytes".format(job_id, bytes_escritos.value, len(datos_bytes)))
                 finally:
                     winspool.EndPagePrinter(hPrinter)
             finally:
@@ -997,31 +1154,59 @@ def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_se
                     except Exception:
                         pass
 
-            # 3. Verificar que el trabajo salga realmente de la cola
+            if not verificar:
+                return True, "Enviado a la impresora."
+
+            # 3. Vigilar el trabajo: solo un problema físico persistente es error.
             reloj = time.monotonic if hasattr(time, "monotonic") else time.time
-            limite = reloj() + espera_seg
+            inicio = reloj()
+            limite = inicio + espera_seg
+            inicio_falla = None
+            ultimo = None
             while True:
                 st_job = _leer_estado_trabajo(winspool, hPrinter, job_id)
+                est = None if st_job is None or (st_job & JOB_STATUS_TERMINADO) else _leer_estado_impresora(winspool, hPrinter)
+                ahora = reloj()
+
+                # Guardar en el diagnóstico solo los cambios de estado
+                foto = (st_job, est[0] if est else None)
+                if foto != ultimo:
+                    ultimo = foto
+                    log("+{:.2f}s trabajo={} impresora={}".format(
+                        ahora - inicio,
+                        "salió de la cola" if st_job is None else _bits_a_texto(st_job, _NOMBRES_JOB),
+                        _texto_estado_impresora(est) if est else "-"))
+                    if (st_job or 0) & (JOB_STATUS_ERROR | JOB_STATUS_USER_INTERVENTION | JOB_STATUS_BLOCKED_DEVQ) \
+                            or (est and est[0] & (PRINTER_STATUS_ERROR | PRINTER_STATUS_USER_INTERVENTION)):
+                        diag["aviso"] = True   # error pasajero: se registra aunque el ticket salga bien
+
                 if st_job is None or (st_job & JOB_STATUS_TERMINADO):
                     return True, "Impresión enviada correctamente."
 
-                problema = _describir_estado_trabajo(st_job)
-                if not problema:
-                    est = _leer_estado_impresora(winspool, hPrinter)
-                    if est:
-                        problema = describir_estado_impresora(est[0], est[1])
+                problema = problema_fisico(st_job, est[0] if est else 0)
                 if problema:
-                    return False, "{}\n\n{}".format(problema, AYUDA_LED_ROJO)
+                    if inicio_falla is None:
+                        inicio_falla = ahora
+                    elif ahora - inicio_falla >= PERSISTENCIA_FALLA_SEG:
+                        return False, (
+                            "{}\n\nEl ticket '{}' quedó en espera y saldrá solo en cuanto se corrija. "
+                            "Si ya no lo necesita, use 'Limpiar Cola de Impresión' en [F5] Ajustes."
+                        ).format(problema, doc_name)
+                else:
+                    inicio_falla = None
 
-                if reloj() >= limite:
-                    return False, (
-                        "El trabajo '{}' sigue en la cola de Windows y la impresora no lo ha recibido.\n\n{}"
-                    ).format(doc_name, AYUDA_LED_ROJO)
+                if ahora >= limite:
+                    # Sigue imprimiéndose (impresora lenta) sin problema físico: no es error.
+                    diag["aviso"] = True
+                    log("Después de {:.0f}s el trabajo seguía en la cola sin problema físico; se consideró enviado.".format(espera_seg))
+                    return True, "Ticket enviado; la impresora lo está imprimiendo."
                 time.sleep(0.25)
         finally:
             if hPrinter.value:
                 winspool.ClosePrinter(hPrinter)
     except Exception as e:
+        import traceback
+        log(traceback.format_exc())
         return False, "Ocurrió una excepción al imprimir: {}".format(str(e))
 
 
@@ -1045,18 +1230,30 @@ def limpiar_cola_impresion(nombre_impresora=None):
             return False, "No se pudo abrir la impresora '{}'. (Error {})".format(impresora, ctypes.get_last_error())
         try:
             trabajos = _listar_trabajos(winspool, hPrinter)
+            registrar_evento_impresion("LIMPIEZA", "Limpiar cola", impresora,
+                                       "Se solicitó limpiar la cola de impresión",
+                                       ["Estado: {}".format(_texto_estado_impresora(_leer_estado_impresora(winspool, hPrinter)))]
+                                       + _texto_trabajos(trabajos))
             borrados = 0
-            for job_id, _doc, _st in trabajos:
+            for job_id, _doc, _st, _edad in trabajos:
                 if winspool.SetJobW(hPrinter, job_id, 0, None, JOB_CONTROL_DELETE):
                     borrados += 1
-            if not trabajos:
-                return True, "La cola de impresión ya estaba vacía."
-            if borrados < len(trabajos):
-                return False, ("Se eliminaron {} de {} trabajos. Los demás pertenecen a otro usuario; "
-                               "bórrelos desde Impresoras y faxes.").format(borrados, len(trabajos))
-            return True, "Se eliminaron {} trabajo(s) atorado(s) de la cola de impresión.".format(borrados)
+            estado = _leer_estado_impresora(winspool, hPrinter)
         finally:
             winspool.ClosePrinter(hPrinter)
+
+        # Pedir a la impresora que salga del estado de error (LED rojo) y limpie su búfer.
+        _enviar_por_spooler_windows(impresora, CMD_RECUPERAR_ERROR, "Recuperar Impresora", verificar=False)
+
+        aviso = describir_estado_impresora(estado[0], estado[1]) if estado else None
+        aviso = "\n\nEstado reportado por Windows: {}".format(aviso) if aviso else ""
+        if not trabajos:
+            return True, ("No había trabajos en la cola. Se envió a la impresora la orden de "
+                          "recuperación de error.{}").format(aviso)
+        if borrados < len(trabajos):
+            return False, ("Se eliminaron {} de {} trabajos. Los demás pertenecen a otro usuario; "
+                           "bórrelos desde Impresoras y faxes.{}").format(borrados, len(trabajos), aviso)
+        return True, "Se eliminaron {} trabajo(s) de la cola y se reinició la impresora.{}".format(borrados, aviso)
     except Exception as e:
         return False, "Error al limpiar la cola de impresión: {}".format(str(e))
 
@@ -1086,6 +1283,8 @@ def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=2
     if widget is None:
         hilo.join(timeout_seg)
         if not estado["listo"]:
+            registrar_evento_impresion("ERROR", "Tarea en segundo plano", None,
+                                       "Tiempo de espera agotado ({:.0f}s) al comunicarse con la impresora".format(timeout_seg))
             return False, "Tiempo de espera agotado al comunicarse con la impresora."
         return estado["ok"], estado["msg"]
 
@@ -1105,6 +1304,8 @@ def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=2
 
         ahora = time.monotonic() if hasattr(time, "monotonic") else time.time()
         if (ahora - inicio) >= timeout_seg:
+            registrar_evento_impresion("ERROR", "Tarea en segundo plano", None,
+                                       "La impresora no respondió en {:.0f} segundos (la tarea seguía en curso)".format(timeout_seg))
             if callback:
                 callback(False, "Tiempo de espera agotado: la impresora no respondió en {:.0f} segundos.".format(timeout_seg))
             return
@@ -1127,10 +1328,11 @@ def abrir_cajon(nombre_impresora=None):
     datos_cajon = CMD_INIT + CMD_ABRIR_CAJON
     return enviar_raw_a_impresora(impresora, datos_cajon, doc_name="Abrir Cajon")
 
-def generar_bytes_ticket(datos_venta, config, abrir_cajon=False, cortar=True):
+def generar_bytes_ticket(datos_venta, config, abrir_cajon=False):
     """
     Construye el flujo binario completo en ESC/POS con inicialización,
-    texto formateado, corte de papel y apertura de cajón al final (evita caídas de voltaje).
+    texto formateado, avance de papel y apertura de cajón al final (evita caídas de voltaje).
+    No incluye corte automático: la impresora se corta a mano.
     """
     partes = []
 
@@ -1144,27 +1346,14 @@ def generar_bytes_ticket(datos_venta, config, abrir_cajon=False, cortar=True):
     texto_ticket = generar_texto_ticket(datos_venta, config)
     partes.append(codificar_para_impresora(texto_ticket))
 
-    # 4. Avance de papel para que el texto rebase la cuchilla
+    # 4. Avance de papel para que el texto rebase la barra de corte manual
     partes.append(CMD_AVANCE_LINEAS)
 
-    # 5. Comando de corte de papel
-    if cortar:
-        partes.append(CMD_CORTE_PAPEL)
-
-    # 6. Abrir cajón de dinero al terminar de imprimir (evita caída de 24V simultánea con el cabezal)
+    # 5. Abrir cajón de dinero al terminar de imprimir (evita caída de 24V simultánea con el cabezal)
     if abrir_cajon:
         partes.append(CMD_ABRIR_CAJON)
 
     return b"".join(partes)
-
-def _bool_cfg(cfg, clave, defecto=True):
-    """Lee de forma segura una bandera booleana desde configuración."""
-    if not cfg or clave not in cfg or cfg.get(clave) is None:
-        return defecto
-    try:
-        return bool(int(cfg.get(clave)))
-    except (ValueError, TypeError):
-        return defecto
 
 
 def imprimir_ticket(datos_venta, config=None, abrir_cajon_tambien=False):
@@ -1180,8 +1369,7 @@ def imprimir_ticket(datos_venta, config=None, abrir_cajon_tambien=False):
     if not impresora:
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
 
-    cortar = _bool_cfg(config, 'cortar_papel', True)
-    datos_bytes = generar_bytes_ticket(datos_venta, config, abrir_cajon=abrir_cajon_tambien, cortar=cortar)
+    datos_bytes = generar_bytes_ticket(datos_venta, config, abrir_cajon=abrir_cajon_tambien)
     folio = datos_venta.get('folio', 'T-00000')
 
     return enviar_raw_a_impresora(impresora, datos_bytes, doc_name="Ticket {}".format(folio))
@@ -1198,8 +1386,6 @@ def imprimir_corte(resumen_caja, movimientos, config=None):
     if not impresora:
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
 
-    cortar = _bool_cfg(config, 'cortar_papel', True)
-
     partes = []
     partes.append(CMD_INIT)
     partes.append(CMD_SELECCIONAR_CP850)
@@ -1208,30 +1394,18 @@ def imprimir_corte(resumen_caja, movimientos, config=None):
     partes.append(codificar_para_impresora(texto_corte))
     partes.append(CMD_AVANCE_LINEAS)
 
-    if cortar:
-        partes.append(CMD_CORTE_PAPEL)
-
     datos_bytes = b"".join(partes)
     turno_id = resumen_caja.get('id_turno', 1)
     return enviar_raw_a_impresora(impresora, datos_bytes, doc_name="Corte Turno #{}".format(turno_id))
 
-def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM, cortar=None):
+def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM):
     """
     Imprime un ticket de prueba pequeño para verificar el funcionamiento de la impresora.
     Soporta anchos de 58mm (32 cols), 70mm (36 cols) y 80mm (40 cols).
-    Respeta la preferencia de corte de papel para evitar errores en impresoras sin cuchilla.
     """
     impresora = resolver_nombre_impresora(nombre_impresora)
     if not impresora:
         return False, "No se ha seleccionado una impresora para probar."
-
-    if cortar is None:
-        try:
-            import database
-            cfg = database.obtener_configuracion()
-            cortar = _bool_cfg(cfg, 'cortar_papel', True)
-        except Exception:
-            cortar = True
 
     ancho = resolver_ancho_ticket(ancho)
     lineas = []
@@ -1264,8 +1438,6 @@ def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM, cortar=None):
         codificar_para_impresora("\n".join(lineas)),
         CMD_AVANCE_LINEAS,
     ]
-    if cortar:
-        partes.append(CMD_CORTE_PAPEL)
     return enviar_raw_a_impresora(impresora, b"".join(partes), doc_name="Prueba Impresora")
 
 def probar_cajon(nombre_impresora=None):
