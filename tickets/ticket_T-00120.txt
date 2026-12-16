@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00120      CAJA: 1
+FECHA: 2026-12-05 15:11:58
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Rollo de Guay..  43.90   43.90
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         43.90
+PAGO CON:            $         50.00
+SU CAMBIO:           $          6.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

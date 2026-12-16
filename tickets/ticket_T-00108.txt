@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00108      CAJA: 1
+FECHA: 2026-12-03 15:12:27
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     juguete mini ..   8.00    8.00
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $          8.00
+PAGO CON:            $         10.00
+SU CAMBIO:           $          2.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

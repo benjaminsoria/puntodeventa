@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00106      CAJA: 1
+FECHA: 2026-12-03 11:03:26
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Rollo de Guay..  68.00   68.00
+1     Paleta Mango ..  44.50   44.50
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $        112.50
+PAGO CON:            $        200.00
+SU CAMBIO:           $         87.50
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

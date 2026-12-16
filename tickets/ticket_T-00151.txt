@@ -1,0 +1,26 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00151      CAJA: 1
+FECHA: 2026-12-10 17:42:30
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Piñatero Paqu.. 262.00  262.00
+1     Goma Mangomis..  64.00   64.00
+1     Chocolate Boc..  80.00   80.00
+1     Coco Banderit..  46.50   46.50
+1     Dulce Cremoso..  33.40   33.40
+1     Chocolate Coc..  57.95   57.95
+1     Mazapan con C.. 140.95  140.95
+1     Chocolate Kin.. 207.00  207.00
+1     Pasta para Fr..  39.90   39.90
+====================================
+TOTAL ARTICULOS:                   9
+TOTAL A PAGAR:       $        931.70
+PAGO CON:            $        931.70
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

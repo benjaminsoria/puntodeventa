@@ -1,0 +1,27 @@
+       DULCERÍA CARAMELO        
+  Av Santuario Colonia Centro   
+       Tel: 67-7105-1057        
+================================
+FOLIO: T-00176      CAJA: 1
+FECHA: 2026-12-15 11:18:54
+--------------------------------
+CANT PRODUCTO       P.U.   TOTAL
+--------------------------------
+1    Chocolate ..  53.50   53.50
+1    Mazapan co..  73.00   73.00
+1    Paleta Dul..  78.90   78.90
+1    Chocolate ..  43.90   43.90
+2    Popote Meg..  36.90   73.80
+1    Botana Dur..  64.95   64.95
+1    Caramelo W..  52.95   52.95
+1    Botana Kik..  55.90   55.90
+1    Paleta Pac..  27.50   27.50
+1    Paleta Cac..  22.80   22.80
+================================
+TOTAL ARTICULOS:              11
+TOTAL A PAGAR:     $      547.20
+PAGO CON:          $      547.20
+SU CAMBIO:         $        0.00
+================================
+ ¡Gracias por su compra! Vuelva 
+            pronto.             

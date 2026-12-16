@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00134      CAJA: 1
+FECHA: 2026-12-08 11:30:04
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Chicloso Cach..  80.50   80.50
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         80.50
+PAGO CON:            $       1000.00
+SU CAMBIO:           $        919.50
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

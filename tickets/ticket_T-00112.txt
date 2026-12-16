@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00112      CAJA: 1
+FECHA: 2026-12-03 18:53:36
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Tamarindo Tro..  34.95   34.95
+1     Botana Duro F..  60.00   60.00
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $         94.95
+PAGO CON:            $        100.00
+SU CAMBIO:           $          5.05
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

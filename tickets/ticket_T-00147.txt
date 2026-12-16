@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00147      CAJA: 1
+FECHA: 2026-12-10 13:13:27
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+0.24  Dulce Colacio.. 160.00   38.40
+====================================
+TOTAL ARTICULOS:                0.24
+TOTAL A PAGAR:       $         38.40
+PAGO CON:            $         50.00
+SU CAMBIO:           $         11.60
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

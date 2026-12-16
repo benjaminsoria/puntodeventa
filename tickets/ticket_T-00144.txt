@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00144      CAJA: 1
+FECHA: 2026-12-09 15:15:15
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Paleta Vero M..  50.40   50.40
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         50.40
+PAGO CON:            $         50.40
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

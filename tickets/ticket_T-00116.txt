@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00116      CAJA: 1
+FECHA: 2026-12-04 19:06:35
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+2     Vaso Tamarind.. 112.90  225.80
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $        225.80
+PAGO CON:            $        250.00
+SU CAMBIO:           $         24.20
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00114      CAJA: 1
+FECHA: 2026-12-04 15:24:36
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Paleta Pale A..  42.00   42.00
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         42.00
+PAGO CON:            $        200.00
+SU CAMBIO:           $        158.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

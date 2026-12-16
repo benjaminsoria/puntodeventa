@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00115      CAJA: 1
+FECHA: 2026-12-04 18:51:16
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Coco Banderit..  87.80   87.80
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         87.80
+PAGO CON:            $        100.00
+SU CAMBIO:           $         12.20
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

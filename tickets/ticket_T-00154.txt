@@ -1,0 +1,20 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00154      CAJA: 1
+FECHA: 2026-12-10 19:27:49
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+4     Aguinaldo Chico  26.00  104.00
+3     Dulces a Granel   0.50    1.50
+30    Dulces a Granel   1.00   30.00
+====================================
+TOTAL ARTICULOS:                  37
+TOTAL A PAGAR:       $        135.50
+PAGO CON:            $        200.00
+SU CAMBIO:           $         64.50
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

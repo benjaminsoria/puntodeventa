@@ -1,0 +1,20 @@
+       DULCERÍA CARAMELO        
+  Av Santuario Colonia Centro   
+       Tel: 67-7105-1057        
+================================
+FOLIO: T-00171      CAJA: 1
+FECHA: 2026-12-14 12:20:54
+--------------------------------
+CANT PRODUCTO       P.U.   TOTAL
+--------------------------------
+1    Mazapan Gr..  39.90   39.90
+1    Mazapan co..  73.00   73.00
+1    Goma Mango..  64.00   64.00
+================================
+TOTAL ARTICULOS:               3
+TOTAL A PAGAR:     $      176.90
+PAGO CON:          $      500.00
+SU CAMBIO:         $      323.10
+================================
+ ¡Gracias por su compra! Vuelva 
+            pronto.             

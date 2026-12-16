@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00119      CAJA: 1
+FECHA: 2026-12-05 14:19:20
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Globo Fesa No..  43.90   43.90
+1     Botana mix Br..  92.00   92.00
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $        135.90
+PAGO CON:            $        200.00
+SU CAMBIO:           $         64.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

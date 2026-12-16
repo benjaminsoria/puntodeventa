@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00118      CAJA: 1
+FECHA: 2026-12-05 12:15:07
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Chocolate Sup.. 111.90  111.90
+1     Chocolate Chu.. 123.00  123.00
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $        234.90
+PAGO CON:            $        250.00
+SU CAMBIO:           $         15.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

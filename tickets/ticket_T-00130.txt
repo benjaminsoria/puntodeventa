@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00130      CAJA: 1
+FECHA: 2026-12-07 14:11:31
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Piñata Tambor   200.00  200.00
+6     6 bolos         100.00  600.00
+====================================
+TOTAL ARTICULOS:                   7
+TOTAL A PAGAR:       $        800.00
+PAGO CON:            $        800.00
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

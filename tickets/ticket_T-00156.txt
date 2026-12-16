@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00156      CAJA: 1
+FECHA: 2026-12-11 10:12:58
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Chicle Mini B..  47.80   47.80
+0.32  Dulce Suelto .. 130.00   41.60
+====================================
+TOTAL ARTICULOS:                1.32
+TOTAL A PAGAR:       $         89.40
+PAGO CON:            $        200.00
+SU CAMBIO:           $        110.60
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

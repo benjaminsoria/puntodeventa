@@ -1,0 +1,20 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00102      CAJA: 1
+FECHA: 2026-12-02 09:17:59
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Globo Fesa No..  56.00   56.00
+1     Globo Fesa No..  38.80   38.80
+1     Letrero Feliz..  46.95   46.95
+====================================
+TOTAL ARTICULOS:                   3
+TOTAL A PAGAR:       $        141.75
+PAGO CON:            $        200.00
+SU CAMBIO:           $         58.25
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

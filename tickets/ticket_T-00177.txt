@@ -1,0 +1,20 @@
+       DULCERÍA CARAMELO        
+  Av Santuario Colonia Centro   
+       Tel: 67-7105-1057        
+================================
+FOLIO: T-00177      CAJA: 1
+FECHA: 2026-12-15 13:00:57
+--------------------------------
+CANT PRODUCTO       P.U.   TOTAL
+--------------------------------
+1    Chocolate ..  82.95   82.95
+1    Galleta co..  77.00   77.00
+40   bolsas         1.00   40.00
+================================
+TOTAL ARTICULOS:              42
+TOTAL A PAGAR:     $      199.95
+PAGO CON:          $      199.95
+SU CAMBIO:         $        0.00
+================================
+ ¡Gracias por su compra! Vuelva 
+            pronto.             

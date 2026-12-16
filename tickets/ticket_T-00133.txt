@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00133      CAJA: 1
+FECHA: 2026-12-08 10:19:51
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Globo Surtido..  39.90   39.90
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         39.90
+PAGO CON:            $        200.00
+SU CAMBIO:           $        160.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

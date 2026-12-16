@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00141      CAJA: 1
+FECHA: 2026-12-09 12:53:45
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Piñata Person.. 250.00  250.00
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $        250.00
+PAGO CON:            $        250.00
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

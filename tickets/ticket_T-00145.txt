@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00145      CAJA: 1
+FECHA: 2026-12-09 16:11:00
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Bombon Bianch.. 103.50  103.50
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $        103.50
+PAGO CON:            $        103.50
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

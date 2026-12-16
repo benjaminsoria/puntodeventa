@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00104      CAJA: 1
+FECHA: 2026-12-02 18:18:58
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Caramelo Ciga..  22.90   22.90
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         22.90
+PAGO CON:            $         25.00
+SU CAMBIO:           $          2.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

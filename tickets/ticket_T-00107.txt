@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00107      CAJA: 1
+FECHA: 2026-12-03 11:40:29
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Caramelo Wini..  61.90   61.90
+1     Pulpa Canasta..  30.80   30.80
+====================================
+TOTAL ARTICULOS:                   2
+TOTAL A PAGAR:       $         92.70
+PAGO CON:            $        100.00
+SU CAMBIO:           $          7.30
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

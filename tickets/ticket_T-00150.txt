@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00150      CAJA: 1
+FECHA: 2026-12-10 16:57:04
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+0.23  Dulce Suelto .. 130.00   29.90
+====================================
+TOTAL ARTICULOS:                0.23
+TOTAL A PAGAR:       $         29.90
+PAGO CON:            $         30.00
+SU CAMBIO:           $          0.10
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

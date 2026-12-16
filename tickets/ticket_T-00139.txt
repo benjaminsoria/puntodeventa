@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00139      CAJA: 1
+FECHA: 2026-12-08 17:09:55
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Chocolate Fer.. 166.95  166.95
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $        166.95
+PAGO CON:            $        500.00
+SU CAMBIO:           $        333.05
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

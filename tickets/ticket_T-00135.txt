@@ -1,0 +1,20 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00135      CAJA: 1
+FECHA: 2026-12-08 13:56:11
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Botana Picach..  77.90   77.90
+1     Dulce Cremoso..  37.95   37.95
+1     Salsa Valenti..  18.95   18.95
+====================================
+TOTAL ARTICULOS:                   3
+TOTAL A PAGAR:       $        134.80
+PAGO CON:            $        150.00
+SU CAMBIO:           $         15.20
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

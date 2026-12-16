@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00146      CAJA: 1
+FECHA: 2026-12-10 09:47:29
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Botana Duro F..  64.95   64.95
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         64.95
+PAGO CON:            $         70.00
+SU CAMBIO:           $          5.05
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

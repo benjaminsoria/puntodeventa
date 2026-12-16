@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00149      CAJA: 1
+FECHA: 2026-12-10 13:26:04
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+4     Aguinaldo Gra..  70.00  280.00
+====================================
+TOTAL ARTICULOS:                   4
+TOTAL A PAGAR:       $        280.00
+PAGO CON:            $        280.00
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

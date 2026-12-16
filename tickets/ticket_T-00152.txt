@@ -1,0 +1,19 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00152      CAJA: 1
+FECHA: 2026-12-10 17:44:17
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+2     Rollo de Tama..  15.00   30.00
+1     Dulces a Granel  10.00   10.00
+====================================
+TOTAL ARTICULOS:                   3
+TOTAL A PAGAR:       $         40.00
+PAGO CON:            $         50.00
+SU CAMBIO:           $         10.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

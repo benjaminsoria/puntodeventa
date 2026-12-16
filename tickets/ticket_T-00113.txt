@@ -1,0 +1,21 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00113      CAJA: 1
+FECHA: 2026-12-04 14:40:42
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Caramelo Anil..  39.90   39.90
+1     Juguete Popot..  42.60   42.60
+2     Chicle Canel´..  53.80  107.60
+1     Botana Churro..  40.90   40.90
+====================================
+TOTAL ARTICULOS:                   5
+TOTAL A PAGAR:       $        231.00
+PAGO CON:            $        231.00
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

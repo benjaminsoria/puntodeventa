@@ -1,0 +1,21 @@
+         DULCERÍA CARAMELO          
+  CORTE DE CAJA / CIERRE DE TURNO   
+====================================
+TURNO ID: #36
+APERTURA: 2026-12-06 12:31:38
+CIERRE:   2026-12-06 15:09:58
+------------------------------------
+(+) Fondo Inicial:   $        659.00
+(+) Ventas Efectivo: $         42.00
+    Num. Ventas:                   1
+(+) Entradas:        $          0.00
+(-) Salidas/Gastos:  $          0.00
+====================================
+TOTAL ESPERADO EN CAJA:
+                             $701.00
+====================================
+Costo Mercancia:     $         34.40
+GANANCIA ESTIMADA:   $          7.60
+------------------------------------
+
+Firma Responsable: _________________

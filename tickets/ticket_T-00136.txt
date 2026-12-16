@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00136      CAJA: 1
+FECHA: 2026-12-08 13:57:39
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Vaso Practico..  68.80   68.80
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         68.80
+PAGO CON:            $         70.00
+SU CAMBIO:           $          1.20
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

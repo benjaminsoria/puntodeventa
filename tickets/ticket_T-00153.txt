@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00153      CAJA: 1
+FECHA: 2026-12-10 18:45:57
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Dulce Dino Pa..  24.50   24.50
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         24.50
+PAGO CON:            $         50.00
+SU CAMBIO:           $         25.50
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               

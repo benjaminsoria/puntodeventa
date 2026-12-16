@@ -1,0 +1,18 @@
+         DULCERÍA CARAMELO          
+    Av Santuario Colonia Centro     
+         Tel: 67-7105-1057          
+====================================
+FOLIO: T-00148      CAJA: 1
+FECHA: 2026-12-10 13:14:07
+------------------------------------
+CANT  PRODUCTO        P.UNIT   TOTAL
+------------------------------------
+1     Mazapan Tradi..  25.00   25.00
+====================================
+TOTAL ARTICULOS:                   1
+TOTAL A PAGAR:       $         25.00
+PAGO CON:            $         25.00
+SU CAMBIO:           $          0.00
+====================================
+   ¡Gracias por su compra! Vuelva   
+              pronto.               
