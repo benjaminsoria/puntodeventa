@@ -98,7 +98,7 @@ class FrameConfiguracion(tk.Frame):
                                           command=self.limpiar_cola)
         self.btn_limpiar_cola.pack(fill=tk.X, pady=2)
 
-        self.btn_ver_log = tk.Button(f_pruebas, text="Ver Registro de Errores de Impresión", font=("Arial", 9), bg="#E2E8F0", pady=3,
+        self.btn_ver_log = tk.Button(f_pruebas, text="Ver Registro de Impresión", font=("Arial", 9), bg="#E2E8F0", pady=3,
                                      command=self.ver_registro_impresion)
         self.btn_ver_log.pack(fill=tk.X, pady=2)
 
@@ -272,8 +272,9 @@ class FrameConfiguracion(tk.Frame):
             if exito:
                 messagebox.showinfo(
                     "Prueba de Impresión",
-                    "¡Comando de impresión enviado con éxito!\n\n"
-                    "Verifique que la impresora haya impreso el ticket de prueba.",
+                    "¡Comando de impresión enviado con éxito!\n\n{}\n\n"
+                    "Verifique que la impresora haya impreso el ticket de prueba. "
+                    "Si no imprimió, revise [Ver Registro de Impresión].".format(msg),
                     parent=win_raiz
                 )
             else:
@@ -333,7 +334,7 @@ class FrameConfiguracion(tk.Frame):
         ruta = ticket.ARCHIVO_LOG_IMPRESION
         if not os.path.exists(ruta):
             messagebox.showinfo("Registro de Impresión",
-                                "Todavía no se ha registrado ningún error de impresión.\n\n"
+                                "Todavía no se ha registrado ninguna impresión.\n\n"
                                 "Archivo: {}".format(ruta), parent=self)
             return
         try:

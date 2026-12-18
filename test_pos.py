@@ -557,11 +557,28 @@ class TestPuntoDeVenta(unittest.TestCase):
         self.assertIn("Ticket T-77777", contenido)
         self.assertIn(msg, contenido)
 
-        # Éxito sin avisos -> no se agrega nada
-        tam = os.path.getsize(ruta)
-        ok, _ = ticket.enviar_raw_a_impresora("POS-58", b"hola", doc_name="Ticket T-77778")
+        # Éxito -> también se registra (nivel OK) para saber qué fue lo último enviado
+        ok, _ = ticket.enviar_raw_a_impresora("POS-58", ticket.CMD_INIT + b"hola" + ticket.CMD_ABRIR_CAJON,
+                                              doc_name="Ticket T-77778")
         self.assertTrue(ok)
-        self.assertEqual(os.path.getsize(ruta), tam)
+        with open(ruta, encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertIn("| OK | Ticket T-77778", contenido)
+        self.assertIn("pulso de apertura de cajón: SÍ", contenido)
+
+        # División en renglones para el envío pausado a LPT1: no pierde bytes ni parte comandos
+        tk = ticket.generar_bytes_ticket({"folio": "T-1", "articulos": []}, {"ancho_ticket": 40}, abrir_cajon=True)
+        bloques = ticket.dividir_en_renglones(tk)
+        self.assertEqual(b"".join(bloques), tk)
+        self.assertTrue(all(len(b) <= ticket.MAX_BYTES_BLOQUE for b in bloques))
+        self.assertTrue(bloques[0].startswith(ticket.CMD_INIT + ticket.CMD_SELECCIONAR_CP850))
+        self.assertIn(ticket.CMD_ABRIR_CAJON, bloques[-1])
+
+        # Estado del puerto paralelo (LPT1)
+        self.assertIsNone(ticket.problema_puerto_paralelo(None))
+        self.assertIsNone(ticket.problema_puerto_paralelo(0x80 | ticket.PARALLEL_BUSY))
+        self.assertIn("papel", ticket.problema_puerto_paralelo(ticket.PARALLEL_PAPER_EMPTY))
+        self.assertIn("LED rojo", ticket.problema_puerto_paralelo(ticket.PARALLEL_OFF_LINE))
 
         # Decodificación legible de los bits de Windows
         self.assertIn("ERROR", ticket._bits_a_texto(ticket.JOB_STATUS_ERROR | 0x10, ticket._NOMBRES_JOB))

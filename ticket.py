@@ -29,6 +29,7 @@ except ImportError:
 # Constantes ESC/POS para Ticketera y Cajón de Dinero
 CMD_INIT = b"\x1b\x40"                             # Inicializar impresora (ESC @)
 CMD_SELECCIONAR_CP850 = b"\x1b\x74\x02"            # Tabla de caracteres CP850 (Multilingual)
+CMD_UNIDIRECCIONAL = b"\x1b\x55\x01"               # ESC U 1: imprimir en un solo sentido (impacto)
 CMD_AVANCE_LINEAS = b"\n\n\n\n\n"                  # Espacio para arrancar el ticket en la barra de corte manual
 # Nota: el corte automático (GS V) se eliminó: la impresora no tiene cortador y ese
 # comando la dejaba en error (LED rojo).
@@ -128,11 +129,28 @@ def centrar_texto(texto, ancho):
     """Centra una línea de texto según el ancho especificado."""
     return texto.center(ancho)
 
+# Las líneas de "=" a todo lo ancho son muy densas para la impresora de impacto
+# TM-U220: en el diagnóstico del 17/12/2026 una sola línea "=" x 40 bastó para
+# dejarla en error (LED rojo, 2 parpadeos). Se reemplazan por "-" (la mitad de puntos).
+USAR_SEPARADORES_LIGEROS = True
+
+
 def linea_separadora(caracter="=", ancho=ANCHO_80MM):
     """Genera una línea divisoria."""
+    if USAR_SEPARADORES_LIGEROS and caracter == "=":
+        caracter = "-"
     return caracter * ancho
 
 def codificar_para_impresora(texto):
+    """
+    Quita los espacios al final de cada renglón (el carro de la impresora de impacto no
+    tiene que recorrerlos) y codifica el texto para la impresora.
+    """
+    texto = "\n".join(linea.rstrip() for linea in texto.split("\n"))
+    return _codificar(texto)
+
+
+def _codificar(texto):
     """
     Codifica el texto en bytes compatibles con la impresora térmica (CP850 / CP437 / Latin-1).
     Evita caracteres extraños en impresoras térmicas de Windows XP.
@@ -613,18 +631,180 @@ def _describir_error_puerto_win32(puerto, cod_err):
             "El puerto {} rechazó la operación (Error 87). "
             "Si su impresora es USB, seleccione el nombre de la impresora en [F5] Ajustes."
         ).format(puerto)
+    if cod_err == 170:
+        return ("La impresora en {} dejó de aceptar datos a mitad del ticket (Error 170: ocupada). "
+                "Normalmente significa que entró en error (LED rojo) mientras imprimía.").format(puerto)
     if cod_err == 1460:
         return "Tiempo de espera agotado al comunicarse con el puerto {} (Error 1460).".format(puerto)
     return "Error al escribir en puerto {} (código Win32 {}).".format(puerto, cod_err)
 
 
-def _enviar_a_puerto_directo_windows(puerto_nombre, datos_bytes):
+# Estado del puerto paralelo (IOCTL_PAR_QUERY_INFORMATION, ntddpar.h). Es lo mismo que usa
+# la cola de Windows para saber si una impresora LPT está sin papel o fuera de línea.
+IOCTL_PAR_QUERY_INFORMATION = 0x00160004
+PARALLEL_PAPER_EMPTY = 0x04
+PARALLEL_OFF_LINE = 0x08
+PARALLEL_POWER_OFF = 0x10
+PARALLEL_NOT_CONNECTED = 0x20
+PARALLEL_BUSY = 0x40
+_NOMBRES_PARALELO = (
+    (0x01, "INIT"), (0x02, "AUTOFEED"), (PARALLEL_PAPER_EMPTY, "SIN_PAPEL"),
+    (PARALLEL_OFF_LINE, "FUERA_DE_LINEA/ERROR"), (PARALLEL_POWER_OFF, "APAGADA"),
+    (PARALLEL_NOT_CONNECTED, "NO_CONECTADA"), (PARALLEL_BUSY, "OCUPADA"), (0x80, "SELECCIONADA"),
+)
+
+# Señales de GetCommModemStatus (puerto serie)
+MS_CTS_ON = 0x0010
+MS_DSR_ON = 0x0020
+
+# Tiempo máximo que WriteFile puede quedarse esperando a que la impresora LPT/COM
+# acepte los datos. Sin esto, con la impresora en error la escritura podía quedarse
+# colgada sin dejar nada en el registro.
+TIMEOUT_ESCRITURA_PUERTO_MS = 8000
+
+# Envío pausado por renglones en el puerto paralelo (ver diagnóstico en _enviar_a_puerto_directo_windows).
+ENVIO_POR_RENGLONES = True
+PAUSA_ENTRE_RENGLONES_SEG = 0.25   # ~ lo que tarda la TM-U220 en imprimir un renglón
+MAX_BYTES_BLOQUE = 48
+
+
+def dividir_en_renglones(datos_bytes, max_bytes=None):
+    """
+    Divide el flujo en bloques que terminan en salto de línea (b"\n"), de máximo
+    max_bytes cada uno. Los comandos ESC/POS del inicio (ESC @, ESC t) y del final
+    (ESC p del cajón) quedan dentro de un mismo bloque y nunca se parten.
+    """
+    if max_bytes is None:
+        max_bytes = MAX_BYTES_BLOQUE
+    bloques = []
+    for renglon in datos_bytes.split(b"\n"):
+        bloques.append(renglon + b"\n")
+    bloques[-1] = bloques[-1][:-1]          # el último no tenía salto de línea
+    if not bloques[-1]:
+        bloques.pop()
+    salida = []
+    for b in bloques:
+        # Renglón demasiado largo: partirlo, cuidando no cortar un comando ESC/GS.
+        while len(b) > max_bytes:
+            corte = max_bytes
+            for i in range(max(0, corte - 5), corte):
+                if b[i:i + 1] in (b"\x1b", b"\x1d", b"\x10"):
+                    corte = i
+                    break
+            if corte == 0:
+                corte = max_bytes
+            salida.append(b[:corte])
+            b = b[corte:]
+        if b:
+            salida.append(b)
+    return salida
+
+
+# Tiempo que se vigila el puerto paralelo después de enviar un ticket. La TM-U220 (impacto)
+# tarda varios segundos en imprimir y el error puede aparecer a mitad del ticket, así que
+# se vigila todo ese tiempo aunque el puerto ya se vea "listo" (los datos ya están en su búfer).
+ESPERA_PUERTO_SEG = 6.0
+# Envíos cortos (cajón, recuperación) solo se vigilan este tiempo mínimo.
+ESPERA_PUERTO_CORTO_SEG = 1.0
+
+
+def problema_puerto_paralelo(estado):
+    """Mensaje para un problema claro del puerto paralelo (o None si no lo hay)."""
+    if estado is None:
+        return None
+    if estado & PARALLEL_PAPER_EMPTY:
+        return "La impresora reporta falta de papel."
+    if estado & (PARALLEL_POWER_OFF | PARALLEL_NOT_CONNECTED):
+        return "La impresora está apagada o el cable paralelo está desconectado."
+    if estado & PARALLEL_OFF_LINE:
+        return "La impresora está fuera de línea o en estado de error (LED rojo)."
+    return None
+
+
+def _leer_estado_puerto_paralelo(kernel32, hFile):
+    """Devuelve el byte de estado del puerto paralelo o None si no se pudo leer."""
+    try:
+        salida = ctypes.c_ubyte(0)
+        devueltos = wintypes.DWORD(0)
+        ok = kernel32.DeviceIoControl(hFile, IOCTL_PAR_QUERY_INFORMATION, None, 0,
+                                      ctypes.byref(salida), 1, ctypes.byref(devueltos), None)
+        if ok and devueltos.value >= 1:
+            return salida.value
+    except Exception:
+        pass
+    return None
+
+
+def _texto_estado_paralelo(estado):
+    if estado is None:
+        return "no se pudo leer"
+    return _bits_a_texto(estado, _NOMBRES_PARALELO)
+
+
+# Si la configuración dice LPT1/COMx y Windows tiene una impresora instalada en ese
+# puerto, imprimir por esa cola en lugar de escribir directo al puerto.
+USAR_COLA_DE_WINDOWS_EN_PUERTO = True
+
+
+def cola_windows_para_puerto(puerto):
+    """Nombre de la impresora de Windows instalada en el puerto (prefiere EPSON/TM), o None."""
+    if not USAR_COLA_DE_WINDOWS_EN_PUERTO:
+        return None
+    colas = impresoras_en_puerto(puerto)
+    if not colas:
+        return None
+    for nombre in colas:
+        n = nombre.upper()
+        if "EPSON" in n or "TM-" in n:
+            return nombre
+    return colas[0]
+
+
+def impresoras_en_puerto(puerto):
+    """Nombres de las impresoras instaladas en Windows que usan el puerto indicado (ej. LPT1)."""
+    encontradas = []
+    if os.name != 'nt' or not ctypes or not PRINTER_INFO_2W:
+        return encontradas
+    puerto = _normalizar_puerto_directo(puerto)
+    try:
+        winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+        winspool.EnumPrintersW.argtypes = [
+            wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)
+        ]
+        winspool.EnumPrintersW.restype = wintypes.BOOL
+        flags = 0x00000002   # PRINTER_ENUM_LOCAL
+        needed = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+        winspool.EnumPrintersW(flags, None, 2, None, 0, ctypes.byref(needed), ctypes.byref(returned))
+        if needed.value == 0:
+            return encontradas
+        buf = ctypes.create_string_buffer(needed.value)
+        if winspool.EnumPrintersW(flags, None, 2, buf, needed.value, ctypes.byref(needed), ctypes.byref(returned)):
+            infos = ctypes.cast(buf, ctypes.POINTER(PRINTER_INFO_2W))
+            for i in range(returned.value):
+                puertos = [p.strip().upper().rstrip(":") for p in (infos[i].pPortName or "").split(",")]
+                if puerto in puertos and infos[i].pPrinterName:
+                    encontradas.append(infos[i].pPrinterName)
+    except Exception:
+        pass
+    return encontradas
+
+
+def _enviar_a_puerto_directo_windows(puerto_nombre, datos_bytes, diag=None):
     """
     Escribe datos RAW en un puerto LPT/COM/PRN usando CreateFileW (OPEN_EXISTING)
     en lugar de open(..., 'wb') que falla en Windows con [Errno 22] Invalid argument.
+    En LPT lee el estado del puerto (papel, fuera de línea, error) antes y después
+    de enviar, porque WriteFile solo indica que la impresora recibió los bytes en su
+    búfer, no que los haya impreso.
     """
+    if diag is None:
+        diag = {"lineas": [], "aviso": False}
+    log = diag["lineas"].append
     puerto = _normalizar_puerto_directo(puerto_nombre)
     ruta_dispositivo = r"\\.\{}".format(puerto)
+    es_paralelo = puerto.startswith("LPT") or puerto == "PRN"
 
     kernel32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     kernel32.CreateFileW.argtypes = [
@@ -641,6 +821,12 @@ def _enviar_a_puerto_directo_windows(puerto_nombre, datos_bytes):
 
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
+
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p
+    ]
+    kernel32.DeviceIoControl.restype = wintypes.BOOL
 
     GENERIC_WRITE = 0x40000000
     FILE_SHARE_READ = 0x00000001
@@ -660,28 +846,143 @@ def _enviar_a_puerto_directo_windows(puerto_nombre, datos_bytes):
     )
     if hFile is None or hFile == INVALID_HANDLE_VALUE:
         cod_err = ctypes.get_last_error()
+        log("CreateFileW({}) falló con código Win32 {}".format(ruta_dispositivo, cod_err))
         return False, _describir_error_puerto_win32(puerto, cod_err)
 
+    reloj = time.monotonic if hasattr(time, "monotonic") else time.time
     try:
-        # Configurar timeouts si es puerto serie (COMx) para evitar bloqueos indefinidos
-        if puerto.startswith("COM") and COMMTIMEOUTS:
+        # Tiempo límite de escritura (LPT y COM) para que una impresora en error
+        # no deje la escritura colgada indefinidamente.
+        if COMMTIMEOUTS:
             try:
                 kernel32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(COMMTIMEOUTS)]
                 kernel32.SetCommTimeouts.restype = wintypes.BOOL
-                timeouts = COMMTIMEOUTS(0, 0, 0, 10, 4000)
-                kernel32.SetCommTimeouts(hFile, ctypes.byref(timeouts))
-            except Exception:
-                pass
+                timeouts = COMMTIMEOUTS(0, 0, 0, 0, TIMEOUT_ESCRITURA_PUERTO_MS)
+                if not kernel32.SetCommTimeouts(hFile, ctypes.byref(timeouts)):
+                    log("SetCommTimeouts no aplicado (código Win32 {})".format(ctypes.get_last_error()))
+            except Exception as e:
+                log("SetCommTimeouts no aplicado: {}".format(e))
 
-        escrito = wintypes.DWORD(0)
-        buffer = ctypes.create_string_buffer(datos_bytes, len(datos_bytes))
-        tamano = wintypes.DWORD(len(datos_bytes))
-        ok = kernel32.WriteFile(hFile, buffer, tamano, ctypes.byref(escrito), None)
-        if not ok:
-            cod_err = ctypes.get_last_error()
-            return False, _describir_error_puerto_win32(puerto, cod_err)
-        if escrito.value < len(datos_bytes):
-            return False, "Solo se enviaron {} de {} bytes al puerto {}.".format(escrito.value, len(datos_bytes), puerto)
+        if es_paralelo:
+            est_previo = _leer_estado_puerto_paralelo(kernel32, hFile)
+            log("Estado del puerto antes de enviar: {}".format(_texto_estado_paralelo(est_previo)))
+            if problema_puerto_paralelo(est_previo):
+                diag["aviso"] = True
+
+        def _escribir(bloque):
+            escrito = wintypes.DWORD(0)
+            buffer = ctypes.create_string_buffer(bloque, len(bloque))
+            ok_w = kernel32.WriteFile(hFile, buffer, wintypes.DWORD(len(bloque)), ctypes.byref(escrito), None)
+            return ok_w, escrito.value, (0 if ok_w else ctypes.get_last_error())
+
+        t0 = reloj()
+        if es_paralelo and ENVIO_POR_RENGLONES and len(datos_bytes) > 64:
+            # Envío pausado renglón por renglón. El diagnóstico del 17/12/2026 mostró que la
+            # TM-U220PD imprime bien envíos cortos (≤61 bytes) pero se traba o no imprime nada
+            # cuando recibe todo el ticket de golpe (316-441 bytes en ~0.1 s).
+            bloques = dividir_en_renglones(datos_bytes)
+            ok, total_escrito, cod_err = True, 0, 0
+            for num, bloque in enumerate(bloques, 1):
+                ok, escrito_bloque, cod_err = _escribir(bloque)
+                total_escrito += escrito_bloque
+                if not ok or escrito_bloque < len(bloque):
+                    log("Falló en el renglón {} de {}".format(num, len(bloques)))
+                    break
+                if num < len(bloques):
+                    # Esperar a que la impresora deje de estar OCUPADA y dar tiempo a que imprima el renglón.
+                    limite_busy = reloj() + 3.0
+                    while True:
+                        est = _leer_estado_puerto_paralelo(kernel32, hFile)
+                        if problema_puerto_paralelo(est):
+                            log("Renglón {} de {}: puerto={}".format(num, len(bloques), _texto_estado_paralelo(est)))
+                            break
+                        if est is None or not (est & PARALLEL_BUSY) or reloj() >= limite_busy:
+                            break
+                        time.sleep(0.02)
+                    time.sleep(PAUSA_ENTRE_RENGLONES_SEG)
+            escrito_value = total_escrito
+            log("Envío por renglones: {} de {} bytes en {} bloques, {:.2f}s{}".format(
+                total_escrito, len(datos_bytes), len(bloques), reloj() - t0,
+                "" if ok else " (código Win32 {})".format(cod_err)))
+        else:
+            ok, escrito_value, cod_err = _escribir(datos_bytes)
+            log("WriteFile: {} de {} bytes en {:.2f}s{}".format(
+                escrito_value, len(datos_bytes), reloj() - t0,
+                "" if ok else " (código Win32 {})".format(cod_err)))
+
+        if not ok or escrito_value < len(datos_bytes):
+            est = _leer_estado_puerto_paralelo(kernel32, hFile) if es_paralelo else None
+            if es_paralelo:
+                log("Estado del puerto tras la falla: {}".format(_texto_estado_paralelo(est)))
+            detalle = problema_puerto_paralelo(est)
+            if not ok:
+                msg = _describir_error_puerto_win32(puerto, cod_err)
+            else:
+                msg = ("La impresora en {} dejó de recibir datos: solo se enviaron {} de {} bytes "
+                       "en {:.0f} segundos.").format(puerto, escrito_value, len(datos_bytes),
+                                                     TIMEOUT_ESCRITURA_PUERTO_MS / 1000.0)
+            if detalle:
+                msg = "{}\n\n{}".format(detalle, msg)
+            return False, "{}\n\n{}".format(msg, AYUDA_LED_ROJO)
+
+        if not es_paralelo:
+            # Un puerto serie acepta datos aunque no haya nada conectado (por eso COM2
+            # "imprimía con éxito" sin imprimir nada). Una impresora serie encendida
+            # activa DSR y/o CTS; si ambas están apagadas no hay nada en el puerto.
+            if puerto.startswith("COM"):
+                estado_com = wintypes.DWORD(0)
+                try:
+                    kernel32.GetCommModemStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+                    kernel32.GetCommModemStatus.restype = wintypes.BOOL
+                    leido = kernel32.GetCommModemStatus(hFile, ctypes.byref(estado_com))
+                except Exception:
+                    leido = False
+                if leido:
+                    log("Señales del puerto serie: CTS={} DSR={}".format(
+                        "SI" if estado_com.value & MS_CTS_ON else "NO",
+                        "SI" if estado_com.value & MS_DSR_ON else "NO"))
+                    if not (estado_com.value & (MS_CTS_ON | MS_DSR_ON)):
+                        return False, (
+                            "Los datos salieron por {} pero NO se detectó ninguna impresora conectada "
+                            "en ese puerto (señales CTS/DSR apagadas). Probablemente la impresora no "
+                            "está en {}: elija el nombre de la impresora de Windows o LPT1 en [F5] Ajustes."
+                        ).format(puerto, puerto)
+            return True, "Enviado exitosamente al puerto {}".format(puerto)
+
+        # WriteFile solo confirma que la impresora recibió los bytes en su búfer.
+        # Vigilar el puerto unos segundos para detectar si entra en error al imprimir.
+        inicio = reloj()
+        inicio_falla = None
+        ultimo = "sin leer"
+        espera_minima = ESPERA_PUERTO_SEG if len(datos_bytes) > 16 else ESPERA_PUERTO_CORTO_SEG
+        if ENVIO_POR_RENGLONES and len(datos_bytes) > 64:
+            espera_minima = 2.0   # ya se envió pausado; solo falta que termine el último renglón
+        while True:
+            est = _leer_estado_puerto_paralelo(kernel32, hFile)
+            ahora = reloj()
+            if est != ultimo:
+                ultimo = est
+                log("+{:.2f}s puerto={}".format(ahora - inicio, _texto_estado_paralelo(est)))
+            if est is None:
+                break   # El controlador no reporta estado: no hay nada que vigilar
+            problema = problema_puerto_paralelo(est)
+            if problema:
+                diag["aviso"] = True
+                if inicio_falla is None:
+                    inicio_falla = ahora
+                elif ahora - inicio_falla >= PERSISTENCIA_FALLA_SEG:
+                    return False, "{}\n\nEl ticket se envió a {} pero la impresora no pudo terminarlo.\n\n{}".format(
+                        problema, puerto, AYUDA_LED_ROJO)
+            else:
+                inicio_falla = None
+                if not (est & PARALLEL_BUSY) and ahora - inicio >= espera_minima:
+                    break   # Lista y sin problemas
+            if ahora - inicio >= ESPERA_PUERTO_SEG + (PERSISTENCIA_FALLA_SEG if inicio_falla else 0):
+                if est & PARALLEL_BUSY:
+                    diag["aviso"] = True
+                    log("Después de {:.0f}s el puerto seguía OCUPADO (impresora lenta o detenida).".format(ahora - inicio))
+                break
+            time.sleep(0.25)
         return True, "Enviado exitosamente al puerto {}".format(puerto)
     finally:
         kernel32.CloseHandle(hFile)
@@ -695,20 +996,29 @@ def enviar_raw_a_impresora(nombre_impresora, datos_bytes, doc_name="Ticket POS")
     2. Puertos directos de hardware (LPT1, LPT2, COM1, COM2, COM3, COM4, PRN).
     3. Rutas de red compartidas (\\\\localhost\\Ticketera).
     4. Simulación en entornos de prueba / no-Windows.
-    Cualquier falla (y cualquier aviso de la cola) se guarda en impresora_errores.log.
+    TODOS los envíos se guardan en impresora_errores.log (OK, AVISO o ERROR): así, cuando
+    la impresora se queda con el LED rojo, se puede ver qué fue lo último que se le envió.
     """
     diag = {"lineas": [], "aviso": False}
+    if datos_bytes and (CMD_ABRIR_CAJON_PIN2 in datos_bytes or CMD_ABRIR_CAJON_PIN5 in datos_bytes):
+        diag["lineas"].append("Incluye pulso de apertura de cajón: SÍ")
+    reloj = time.monotonic if hasattr(time, "monotonic") else time.time
+    t0 = reloj()
     try:
         ok, msg = _enviar_raw(nombre_impresora, datos_bytes, doc_name, diag)
     except Exception as e:
         import traceback
         diag["lineas"].append(traceback.format_exc())
         ok, msg = False, "Error inesperado al imprimir: {}".format(str(e))
+    diag["lineas"].append("Duración total: {:.2f}s".format(reloj() - t0))
 
     if not ok:
-        registrar_evento_impresion("ERROR", doc_name, nombre_impresora, msg, diag["lineas"], len(datos_bytes or b""))
+        nivel = "ERROR"
     elif diag["aviso"]:
-        registrar_evento_impresion("AVISO", doc_name, nombre_impresora, msg, diag["lineas"], len(datos_bytes or b""))
+        nivel = "AVISO"
+    else:
+        nivel = "OK"
+    registrar_evento_impresion(nivel, doc_name, nombre_impresora, msg, diag["lineas"], len(datos_bytes or b""))
     return ok, msg
 
 
@@ -727,9 +1037,25 @@ def _enviar_raw(nombre_impresora, datos_bytes, doc_name, diag):
 
     # Caso 2: Puertos directos de Windows (LPT1, COM1, PRN) vía Win32 CreateFileW
     if _es_puerto_directo(nombre_destino):
-        diag["lineas"].append("Tipo de conexión: puerto directo {}".format(_normalizar_puerto_directo(nombre_destino)))
+        puerto = _normalizar_puerto_directo(nombre_destino)
+        cola = cola_windows_para_puerto(puerto)
+        if cola:
+            # Hay una impresora de Windows instalada en ese puerto (ej. el driver EPSON en LPT1):
+            # se imprime por su cola, igual que los demás programas. Escribir directo al puerto
+            # mientras el driver/monitor de estado de Windows también lo usa hace que los datos
+            # choquen: la impresora empieza a imprimir, se detiene y queda con el LED rojo.
+            diag["lineas"].append("Configurada en {}; se usa la cola de Windows '{}' instalada en ese puerto".format(puerto, cola))
+            diag["lineas"].append("Tipo de conexión: cola de Windows (spooler)")
+            ok, msg = _enviar_por_spooler_windows(cola, datos_bytes, doc_name, diag=diag)
+            if ok or diag.get("bytes_enviados"):
+                if ok:
+                    msg = "{} (por la impresora de Windows '{}', puerto {})".format(msg, cola, puerto)
+                return ok, msg
+            # La cola no aceptó el trabajo (no se envió nada): intentar directo al puerto.
+            diag["lineas"].append("La cola no aceptó el trabajo ({}); se intenta directo a {}".format(msg, puerto))
+        diag["lineas"].append("Tipo de conexión: puerto directo {} (sin cola de Windows)".format(puerto))
         try:
-            return _enviar_a_puerto_directo_windows(nombre_destino, datos_bytes)
+            return _enviar_a_puerto_directo_windows(nombre_destino, datos_bytes, diag)
         except Exception as e:
             return False, "Error al escribir en puerto {}: {}".format(_normalizar_puerto_directo(nombre_destino), str(e))
 
@@ -1143,6 +1469,7 @@ def _enviar_por_spooler_windows(nombre_destino, datos_bytes, doc_name, espera_se
                         log("WritePrinter falló con código Win32 {} (bytes escritos: {})".format(cod_err, bytes_escritos.value))
                         return False, "Error al enviar los datos a la impresora. (Error {})".format(cod_err)
                     escrito_ok = True
+                    diag["bytes_enviados"] = True
                     log("Trabajo #{} creado; WritePrinter escribió {} de {} bytes".format(job_id, bytes_escritos.value, len(datos_bytes)))
                 finally:
                     winspool.EndPagePrinter(hPrinter)
@@ -1220,7 +1547,16 @@ def limpiar_cola_impresion(nombre_impresora=None):
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
     if os.name != 'nt' or not ctypes:
         return True, "Cola de impresión limpiada (simulación en entorno no-Windows)."
-    if _es_puerto_directo(impresora) or impresora.startswith("\\\\"):
+    if _es_puerto_directo(impresora) and cola_windows_para_puerto(impresora):
+        impresora = cola_windows_para_puerto(impresora)
+    if _es_puerto_directo(impresora):
+        # No hay cola de Windows: solo se puede pedir a la impresora que salga del error.
+        ok, msg = enviar_raw_a_impresora(impresora, CMD_RECUPERAR_ERROR, doc_name="Recuperar Impresora")
+        if not ok:
+            return False, msg
+        return True, ("La impresora '{}' no usa cola de Windows. Se le envió la orden de "
+                      "recuperación de error.").format(impresora)
+    if impresora.startswith("\\\\"):
         return True, "La impresora '{}' no usa cola de Windows; no hay nada que limpiar.".format(impresora)
 
     try:
@@ -1258,7 +1594,7 @@ def limpiar_cola_impresion(nombre_impresora=None):
         return False, "Error al limpiar la cola de impresión: {}".format(str(e))
 
 
-def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=20.0):
+def ejecutar_en_segundo_plano(funcion, widget=None, callback=None, timeout_seg=25.0):
     """
     Ejecuta una operación de hardware (impresión/cajón) en un hilo secundario
     para no congelar la interfaz Tkinter, con tiempo máximo de espera.
@@ -1328,6 +1664,20 @@ def abrir_cajon(nombre_impresora=None):
     datos_cajon = CMD_INIT + CMD_ABRIR_CAJON
     return enviar_raw_a_impresora(impresora, datos_cajon, doc_name="Abrir Cajon")
 
+# Impresión unidireccional (ESC U 1): el cabezal imprime solo de ida, más lento y con
+# menos esfuerzo para el carro. Se activa si el diagnóstico confirma que ayuda.
+MODO_UNIDIRECCIONAL = False
+
+
+def prefijo_escpos():
+    """Comandos iniciales de cada documento: inicializar, (unidireccional) y tabla CP850."""
+    partes = [CMD_INIT]
+    if MODO_UNIDIRECCIONAL:
+        partes.append(CMD_UNIDIRECCIONAL)
+    partes.append(CMD_SELECCIONAR_CP850)
+    return b"".join(partes)
+
+
 def generar_bytes_ticket(datos_venta, config, abrir_cajon=False):
     """
     Construye el flujo binario completo en ESC/POS con inicialización,
@@ -1336,11 +1686,8 @@ def generar_bytes_ticket(datos_venta, config, abrir_cajon=False):
     """
     partes = []
 
-    # 1. Inicializar la impresora
-    partes.append(CMD_INIT)
-
-    # 2. Seleccionar tabla de caracteres en español (CP850)
-    partes.append(CMD_SELECCIONAR_CP850)
+    # 1-2. Inicializar la impresora y seleccionar tabla de caracteres en español (CP850)
+    partes.append(prefijo_escpos())
 
     # 3. Texto del ticket
     texto_ticket = generar_texto_ticket(datos_venta, config)
@@ -1387,8 +1734,7 @@ def imprimir_corte(resumen_caja, movimientos, config=None):
         return False, "No hay impresora seleccionada ni predeterminada en Windows."
 
     partes = []
-    partes.append(CMD_INIT)
-    partes.append(CMD_SELECCIONAR_CP850)
+    partes.append(prefijo_escpos())
 
     texto_corte = generar_texto_corte(resumen_caja, movimientos, config)
     partes.append(codificar_para_impresora(texto_corte))
@@ -1433,8 +1779,7 @@ def probar_impresion(nombre_impresora=None, ancho=ANCHO_80MM):
     lineas.append("\n")
 
     partes = [
-        CMD_INIT,
-        CMD_SELECCIONAR_CP850,
+        prefijo_escpos(),
         codificar_para_impresora("\n".join(lineas)),
         CMD_AVANCE_LINEAS,
     ]
